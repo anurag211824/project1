@@ -1,4 +1,4 @@
-# Tomato 🍅
+# Project1
 
 A food-delivery platform built as **microservices**: customers order from nearby restaurants, sellers manage menus and orders, riders deliver, and admins verify restaurants and riders. Everything updates live.
 
