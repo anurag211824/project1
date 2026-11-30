@@ -1,0 +1,16 @@
+# Dependencies & builds
+node_modules/
+dist/
+
+# Secrets – never commit these. Copy .env.example instead.
+.env
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Local dev logs (start-all.ps1)
+logs/
