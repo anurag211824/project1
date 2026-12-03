@@ -72,7 +72,6 @@ backend/services/       auth, restaurant, utils, realtime, rider, admin
 frontend/               React app
 nginx/                  nginx.conf (HTTP, local) + nginx.prod.conf.template (HTTPS, EC2)
 scripts/seed.js         demo data: 10 restaurants + test accounts
-docker-compose.yml      backend stack (local Docker and EC2)
-docker-compose.prod.yml production overrides: HTTPS on EC2
+docker-compose.yml      backend stack (local Docker and EC2; NGINX_CONF picks HTTP or HTTPS)
 .github/workflows/      CI/CD pipeline (scripts/deploy.sh runs on the server)
 ```

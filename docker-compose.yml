@@ -180,6 +180,13 @@ x-service: &service
   restart: unless-stopped
   networks:
     - tomato
+  # Cap each container's logs at 3 x 10 MB. Docker keeps logs forever by default,
+  # and nginx + the gateways log every request, which would slowly fill the EC2 disk.
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 # Environment shared by backend services
 x-service-env: &service-env
@@ -407,11 +414,26 @@ services:
 
     image: nginx:alpine
 
+    environment:
+      # Domain the HTTPS config serves (only used by nginx.prod.conf.template)
+      API_DOMAIN: ${API_DOMAIN:-localhost}
+
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Which config nginx runs:
+      #   local (default): nginx.conf                 -> HTTP on 80
+      #   EC2:             NGINX_CONF=nginx.prod.conf.template in the root .env
+      #                    -> HTTPS on 443, 80 redirects (DEPLOYMENT.md 7.3)
+      # Mounted as a template: at startup the nginx image fills in ${API_DOMAIN}
+      # and writes the result to /etc/nginx/conf.d/default.conf.
+      - ./nginx/${NGINX_CONF:-nginx.conf}:/etc/nginx/templates/default.conf.template:ro
+
+      # Let's Encrypt certificates. EC2: CERTS_DIR=/etc/letsencrypt in the root .env.
+      # Locally an empty volume (nothing reads it in HTTP mode).
+      - ${CERTS_DIR:-letsencrypt-empty}:/etc/letsencrypt:ro
 
     ports:
       - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
 
     depends_on:
       - gateway1
@@ -432,3 +454,5 @@ networks:
 volumes:
   mongo-data:
   rabbitmq-data:
+  # Stand-in for /etc/letsencrypt when CERTS_DIR isn't set (local HTTP mode)
+  letsencrypt-empty:

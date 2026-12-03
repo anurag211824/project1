@@ -58,14 +58,13 @@ tomato-code/
 ├── frontend/                    React + Vite + Tailwind                         :5173
 ├── nginx/
 │   ├── nginx.conf               API reverse proxy: load balancer + WebSocket proxy, HTTP :80
-│   ├── nginx.prod.conf.template the same with HTTPS :443, for EC2 (via docker-compose.prod.yml)
+│   ├── nginx.prod.conf.template the same with HTTPS :443, for EC2 (NGINX_CONF in the server's .env)
 │   └── Dockerfile               old (built the frontend into nginx); no longer used
 ├── .github/workflows/ci-cd.yml  CI (type-check + build) and CD (auto-deploy backend to EC2)
 ├── scripts/
 │   ├── seed.js                  demo data (10 restaurants, test accounts)
 │   └── deploy.sh                runs on EC2: pull, rebuild, health check (used by CI/CD)
-├── docker-compose.yml           backend stack (option B, and production)
-├── docker-compose.prod.yml      production overrides: HTTPS on EC2
+├── docker-compose.yml           backend stack: option B locally, and production on EC2
 ├── start-all.ps1 / stop-all.ps1 start/stop everything for local dev (option A)
 ├── .env / .env.example          values docker-compose substitutes (option B and production)
 ├── DEPLOYMENT.md                deploy: backend on EC2, frontend on Vercel, CI/CD
@@ -317,11 +316,13 @@ FRONTEND_URL=http://localhost:5173
 
 # Production (EC2) only, see DEPLOYMENT.md
 # API_DOMAIN=api.example.com
-# COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+# NGINX_CONF=nginx.prod.conf.template
+# CERTS_DIR=/etc/letsencrypt
 ```
 
 - **`FRONTEND_URL`** is the frontend's origin, without a trailing slash. `docker-compose.yml` passes it to every service: the gateway uses it for CORS and utils for Stripe redirects. Locally it's `http://localhost:5173`; on EC2 it's your Vercel URL.
-- **`API_DOMAIN` / `COMPOSE_FILE`** switch nginx to HTTPS on the EC2 server ([DEPLOYMENT.md](DEPLOYMENT.md), section 7). Leave them out locally.
+- **`API_DOMAIN` / `NGINX_CONF` / `CERTS_DIR`** switch nginx to HTTPS on the EC2 server ([DEPLOYMENT.md](DEPLOYMENT.md), section 7.3). Leave them out locally; nginx then runs the HTTP-only `nginx.conf`.
+- **`HTTPS_PORT`** (default `443`): nginx's HTTPS port is published locally too, though nothing listens on it in HTTP mode. If `docker compose up` says port 443 is already in use, set `HTTPS_PORT=8443`.
 
 ---
 
@@ -423,7 +424,7 @@ http://localhost:5173 (Vite) ──► http://localhost (nginx) ──┬──�
 
 | Container | Image / build | Reachable from your machine? |
 |---|---|---|
-| `nginx` | `nginx:alpine` + [nginx/nginx.conf](nginx/nginx.conf) mounted read-only | **Yes: http://localhost** (port `HTTP_PORT`, default 80). API only: `/api`, `/socket.io`, `/health`; everything else is 404 |
+| `nginx` | `nginx:alpine` + [nginx/nginx.conf](nginx/nginx.conf) (or the HTTPS template on EC2, chosen by `NGINX_CONF`) | **Yes: http://localhost** (port `HTTP_PORT`, default 80). API only: `/api`, `/socket.io`, `/health`; everything else is 404 |
 | `gateway1`, `gateway2` | [backend/gateway/Dockerfile](backend/gateway/Dockerfile) | No (only through nginx) |
 | `auth`, `restaurant`, `utils`, `realtime`, `rider`, `admin` | `backend/services/<name>/Dockerfile` | No |
 | `mongo` | `mongo:7`, volume `tomato_mongo-data` | No |
@@ -443,7 +444,7 @@ http://localhost:5173 (Vite) ──► http://localhost (nginx) ──┬──�
    - set `RABBITMQ_USER` / `RABBITMQ_PASS`; compose creates RabbitMQ with these and builds every service's `RABBITMQ_URL` from them.
    - `FRONTEND_URL=http://localhost:5173`.
    - Keep `HTTP_PORT=80` unless port 80 is taken.
-   - **Don't** set `API_DOMAIN` / `COMPOSE_FILE` locally; those are for EC2.
+   - **Don't** set `API_DOMAIN` / `NGINX_CONF` / `CERTS_DIR` locally; those are for EC2.
 4. **Frontend dependencies:** `cd frontend; npm install` (section 5).
 5. **Google login (optional):** `http://localhost:5173` must be in *Authorized JavaScript origins* (section 3). Email/password login works without it.
 6. **Port 80 must be free.** Check with `Get-NetTCPConnection -LocalPort 80 -State Listen`. If option A is running, stop it first with `powershell -ExecutionPolicy Bypass -File .\stop-all.ps1`.

@@ -19,7 +19,7 @@ The root [.gitignore](.gitignore) keeps these **out** of git:
 
 **Committed:**
 - all source code
-- the Dockerfiles, `docker-compose.yml` and `docker-compose.prod.yml`
+- the Dockerfiles and `docker-compose.yml`
 - the CI/CD pipeline `.github/workflows/ci-cd.yml`, `scripts/deploy.sh` and `.gitattributes`. The pipeline's SSH key lives only in a GitHub **secret**, never in the repo
 - `nginx/`, including `nginx.prod.conf.template`
 - `scripts/seed.js`

@@ -1,5 +1,6 @@
 # Production nginx config for EC2: HTTPS API in front of the two gateways.
-# Used by docker-compose.prod.yml. The frontend is hosted on Vercel.
+# Selected on the server with NGINX_CONF=nginx.prod.conf.template in the root .env
+# (see docker-compose.yml and DEPLOYMENT.md 7.3). The frontend is hosted on Vercel.
 #
 # This is a template: at startup the nginx image copies files from
 # /etc/nginx/templates/*.template into /etc/nginx/conf.d/, replacing ${VARS} that
@@ -11,6 +12,9 @@
 # -----------------------------------------
 
 upstream gateway {
+    # Shared by all nginx worker processes, so least_conn balances across
+    # the whole server instead of each worker keeping its own count.
+    zone gateway_upstream 64k;
     least_conn;
 
     server gateway1:8000;

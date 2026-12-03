@@ -173,7 +173,7 @@ API_DOMAIN=api.yourdomain.com
 
 - **Set `RABBITMQ_PASS` now.** RabbitMQ only reads it the first time its data volume is created.
 - **`FRONTEND_URL`:** your Vercel URL is `https://<vercel-project-name>.vercel.app`. Put the name you'll use in section 9 now, or fix it later (section 10).
-- **Don't add `COMPOSE_FILE` yet.** It switches nginx to HTTPS, which needs the certificate from section 7.
+- **Don't add `NGINX_CONF` / `CERTS_DIR` yet.** They switch nginx to HTTPS, which needs the certificate from section 7.
 
 Save with Ctrl+O, Enter, Ctrl+X. Generate random values with `openssl rand -hex 24`.
 
@@ -227,18 +227,18 @@ It should say *Successfully received certificate*, saved under `/etc/letsencrypt
 ### 7.3 Switch nginx to HTTPS
 
 ```bash
-echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml' >> .env
+echo 'NGINX_CONF=nginx.prod.conf.template' >> .env
+echo 'CERTS_DIR=/etc/letsencrypt' >> .env
 docker compose up -d
 docker compose ps nginx            # running, ports 80 and 443
 curl https://api.yourdomain.com/health
 ```
 
-[docker-compose.prod.yml](docker-compose.prod.yml) swaps nginx to [nginx/nginx.prod.conf.template](nginx/nginx.prod.conf.template):
-- HTTPS on 443, with the domain filled in from `API_DOMAIN`.
-- Port 80 redirects to HTTPS.
-- `wss://` WebSockets are passed through.
+Those two lines tell the nginx service in [docker-compose.yml](docker-compose.yml) to:
+- **`NGINX_CONF`**: run [nginx/nginx.prod.conf.template](nginx/nginx.prod.conf.template) instead of the HTTP-only `nginx.conf`. It serves HTTPS on 443 with the domain from `API_DOMAIN`, redirects port 80 to HTTPS, and passes `wss://` WebSockets through.
+- **`CERTS_DIR`**: mount the certificates certbot just created.
 
-Because of the `COMPOSE_FILE` line, every plain `docker compose …` command now includes it.
+They stay in the server's `.env`, so every later `docker compose …` command, including CI/CD deploys, keeps HTTPS on. Your PC doesn't have these lines, so it stays on plain HTTP.
 
 ### 7.4 Automatic renewal
 
@@ -515,6 +515,7 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 | Browser console: **CORS error** on every call | Usually the API isn't reachable at all. Open `https://api.yourdomain.com/health`. If that works, make sure `FRONTEND_URL` exactly matches the Vercel URL |
 | `nginx` keeps restarting | `docker compose logs nginx`. `cannot load certificate` → `API_DOMAIN` doesn't match the domain in `certbot certonly`, or the certificate wasn't issued. `duplicate "log_format"` → you have an old nginx config |
 | certbot: *Timeout during connect* / *unauthorized* | DNS doesn't point at `<EIP>` yet, port 80 isn't open in the security group, or nginx was still running (`docker compose stop nginx`) |
+| Right after a server reboot, `restaurant` / `rider` / `utils` show *Restarting* | Normal for about 30 s. On boot Docker starts every container at once (the `depends_on` order only applies to `docker compose up`), so they retry until RabbitMQ is ready. `docker compose ps` settles to *Up*; if it doesn't after a minute, check `docker compose logs rabbitmq` |
 | Build gets *Killed* / takes forever | Out of memory. Check `free -h` shows swap (section 4), or use a t3.medium |
 | `ssh: connect … timed out` | Your home IP changed. Edit the security group's SSH rule → *My IP* (or *Anywhere* with CI/CD, section 12.3) |
 | CI/CD: **Deploy backend to EC2** is skipped | `EC2_HOST` variable not set (12.4), the push wasn't to `main`, or only frontend/docs changed (the log says *Skipping EC2*) |
