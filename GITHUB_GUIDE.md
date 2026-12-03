@@ -20,6 +20,7 @@ The root [.gitignore](.gitignore) keeps these **out** of git:
 **Committed:**
 - all source code
 - the Dockerfiles, `docker-compose.yml` and `docker-compose.prod.yml`
+- the CI/CD pipeline `.github/workflows/ci-cd.yml`, `scripts/deploy.sh` and `.gitattributes`. The pipeline's SSH key lives only in a GitHub **secret**, never in the repo
 - `nginx/`, including `nginx.prod.conf.template`
 - `scripts/seed.js`
 - the docs (`README.md`, `LOCAL_SETUP.md`, `DEPLOYMENT.md`, this file)
@@ -80,14 +81,14 @@ git push
 
 ### What a push does now
 
-Once the app is deployed ([DEPLOYMENT.md](DEPLOYMENT.md)), pushing has side effects:
+Once the app is deployed ([DEPLOYMENT.md](DEPLOYMENT.md)) and CI/CD is set up ([DEPLOYMENT.md](DEPLOYMENT.md), section 12), **pushing to `main` deploys**:
 
-| You push to… | Frontend (Vercel) | Backend (EC2) |
-|---|---|---|
-| **`main`** | **Builds and goes live automatically** in about a minute | Nothing. Deploy it yourself: on the server, `cd ~/tomato && git pull && docker compose up -d --build` |
-| any other branch | Builds a **preview** at its own URL; the live site is untouched | Nothing |
+| You push to… | GitHub Actions ([ci-cd.yml](.github/workflows/ci-cd.yml)) | Frontend (Vercel) | Backend (EC2) |
+|---|---|---|---|
+| **`main`** | CI: type-check all backend packages and build the frontend | **Builds and goes live** in about a minute | **Deployed automatically** after CI passes, if `backend/`, `nginx/`, `scripts/` or `docker-compose*` changed |
+| any other branch / pull request | CI runs and shows ✅/❌ on the pull request | Builds a **preview** at its own URL | Nothing |
 
-So: **test locally before pushing to `main`**. For bigger changes, use a branch to get a preview first:
+So: **work on a branch and merge through a pull request** once the checks are green. Protecting `main` enforces this ([DEPLOYMENT.md](DEPLOYMENT.md), section 12.5). For bigger changes, the branch also gives you a preview first:
 
 ```powershell
 git switch -c feature/order-history   # new branch
@@ -95,9 +96,11 @@ git switch -c feature/order-history   # new branch
 git push -u origin feature/order-history
 ```
 
-Vercel comments the preview URL on the pull request. When it looks right, open a **Pull Request** on GitHub and merge it into `main`. That deploys the frontend; then `git pull` on the server for backend changes.
+Open a **Pull Request** on GitHub. CI runs on it, and Vercel comments a preview URL. When both look right, merge it into `main`, which deploys everything that changed.
 
-> A frontend change that needs a backend change: deploy the **backend first** (EC2), then merge the frontend. Otherwise the live site calls an API that doesn't exist yet.
+You can always see what ran, and its logs, on the repo's **Actions** tab. **Actions → CI/CD → Run workflow** redeploys `main` by hand.
+
+> **A frontend change that needs a backend change:** the EC2 deploy takes a few minutes longer than Vercel's. Merge the **backend** change first, in its own pull request, then the frontend. Otherwise the live site briefly calls an API that doesn't exist yet.
 
 Good commit messages say *what* and *why*: `Add API gateway with WebSocket proxy`, `Fix RabbitMQ healthcheck so services don't crash on start`.
 
@@ -164,5 +167,5 @@ git push --force-with-lease origin main
 `--force-with-lease` refuses if GitHub has commits you don't have locally, so it can't silently delete someone else's work. Only do this on branches nobody else uses.
 
 - **Vercel** redeploys the rewritten commit.
-- **On the EC2 server**, a plain `git pull` will then fail. Run `git fetch && git reset --hard origin/main` there instead. That discards local changes to tracked files on the server; the git-ignored `.env` files are kept.
+- **The EC2 server**: the CI/CD deploy script already uses `git fetch` + `git reset --hard origin/main`, so it follows rewritten history by itself. If you update the server by hand instead, a plain `git pull` will fail; run `git fetch && git reset --hard origin/main`. That discards local changes to tracked files on the server; the git-ignored `.env` files are kept.
 - **Contributors box:** GitHub caches it, so a removed co-author can stay visible on the repo page for hours or days.

@@ -13,6 +13,7 @@ A food-delivery platform built as **microservices**: customers order from nearby
 | Realtime | Socket.IO |
 | Integrations | Google OAuth, Cloudinary (images), Razorpay / Stripe (payments) |
 | Infrastructure | Docker, Docker Compose, nginx (HTTPS reverse proxy + load balancer), AWS EC2, Vercel, Let's Encrypt |
+| CI/CD | GitHub Actions: type-checks and builds on every pull request, auto-deploys the backend to EC2 on merge to `main`; Vercel auto-deploys the frontend |
 
 ## Architecture
 
@@ -61,7 +62,7 @@ Open **http://localhost:5173** and log in with `customer@tomato.test` / `tomato1
 
 📘 **Full setup** (local dev and Docker, every `.env`, test accounts, troubleshooting): [LOCAL_SETUP.md](LOCAL_SETUP.md)
 🐙 **Git and GitHub workflow:** [GITHUB_GUIDE.md](GITHUB_GUIDE.md)
-🚀 **Deploy** (backend on AWS EC2 with HTTPS, frontend on Vercel): [DEPLOYMENT.md](DEPLOYMENT.md)
+🚀 **Deploy** (backend on AWS EC2 with HTTPS, frontend on Vercel, CI/CD with GitHub Actions): [DEPLOYMENT.md](DEPLOYMENT.md)
 
 ## Project structure
 
@@ -73,4 +74,5 @@ nginx/                  nginx.conf (HTTP, local) + nginx.prod.conf.template (HTT
 scripts/seed.js         demo data: 10 restaurants + test accounts
 docker-compose.yml      backend stack (local Docker and EC2)
 docker-compose.prod.yml production overrides: HTTPS on EC2
+.github/workflows/      CI/CD pipeline (scripts/deploy.sh runs on the server)
 ```

@@ -60,13 +60,17 @@ tomato-code/
 │   ├── nginx.conf               API reverse proxy: load balancer + WebSocket proxy, HTTP :80
 │   ├── nginx.prod.conf.template the same with HTTPS :443, for EC2 (via docker-compose.prod.yml)
 │   └── Dockerfile               old (built the frontend into nginx); no longer used
-├── scripts/seed.js              demo data (10 restaurants, test accounts)
+├── .github/workflows/ci-cd.yml  CI (type-check + build) and CD (auto-deploy backend to EC2)
+├── scripts/
+│   ├── seed.js                  demo data (10 restaurants, test accounts)
+│   └── deploy.sh                runs on EC2: pull, rebuild, health check (used by CI/CD)
 ├── docker-compose.yml           backend stack (option B, and production)
 ├── docker-compose.prod.yml      production overrides: HTTPS on EC2
 ├── start-all.ps1 / stop-all.ps1 start/stop everything for local dev (option A)
 ├── .env / .env.example          values docker-compose substitutes (option B and production)
-├── DEPLOYMENT.md                deploy: backend on EC2, frontend on Vercel
+├── DEPLOYMENT.md                deploy: backend on EC2, frontend on Vercel, CI/CD
 ├── GITHUB_GUIDE.md              git / GitHub workflow
+├── .gitattributes               keeps .sh files in Linux line endings
 └── .gitignore                   keeps every .env and node_modules out of git
 ```
 

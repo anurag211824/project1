@@ -61,7 +61,7 @@ AWS Console → **EC2** → top-right region: **Asia Pacific (Mumbai) ap-south-1
 | Instance type | **t3.small** (2 GB RAM) minimum, with swap (section 4). **t3.medium** (4 GB) is comfortable. 1 GB instances (t2.micro / t3.micro) can't build and run 11 containers |
 | Key pair | **Create new key pair** → name `tomato-key`, type RSA, format **.pem** → it downloads `tomato-key.pem`. Keep it safe; you can't download it again |
 | Network → Security group | **Create security group** with these inbound rules: |
-| | **SSH**, port 22, source **My IP** |
+| | **SSH**, port 22, source **My IP** (switch to *Anywhere* later if GitHub Actions deploys over SSH, section 12.3) |
 | | **HTTP**, port 80, source **Anywhere (0.0.0.0/0)** |
 | | **HTTPS**, port 443, source **Anywhere (0.0.0.0/0)** |
 | Storage | **30 GiB gp3** (the default 8 GB fills up with Docker images) |
@@ -347,15 +347,138 @@ In DevTools → **Network**:
 
 ---
 
-## 12. Deploying updates
+## 12. CI/CD: automatic deploys with GitHub Actions
 
-| What changed | What to do |
+After this one-time setup, **a merge to `main` is a deploy**: nobody needs to SSH into the server.
+
+```
+git push / merge to main
+   │
+   ├──► Vercel ──────────────► builds frontend/ ──► live site   (other branches: preview URL)
+   │
+   └──► GitHub Actions  (.github/workflows/ci-cd.yml)
+          │
+          ├── CI  (every push and pull request)
+          │     npm ci + tsc --noEmit  for the gateway and all 6 services
+          │     npm run build          for the frontend
+          │
+          └── CD  (main only, CI green, backend files changed)
+                ssh EC2 ──► scripts/deploy.sh
+                              git reset to origin/main
+                              docker compose up -d --build   (rebuilds only what changed)
+                              health check https://<API_DOMAIN>/health
+```
+
+| File | Role |
 |---|---|
-| Frontend code | `git push` → Vercel rebuilds and deploys automatically |
-| Backend code | On the server: `cd ~/tomato && git pull && docker compose up -d --build` |
-| One service only | `docker compose up -d --build restaurant` |
-| A server `.env` | `docker compose up -d` (recreates what changed) |
-| A Vercel env variable | Vercel → Deployments → Redeploy |
+| [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) | The pipeline: CI checks, then the deploy job |
+| [scripts/deploy.sh](scripts/deploy.sh) | Runs **on the server**: pull, rebuild, prune old images, health check. Exits non-zero if the health check fails, so the GitHub run turns red |
+| [.gitattributes](.gitattributes) | Keeps `.sh` files in Linux line endings even when edited on Windows (a Windows-format script fails on the server) |
+
+The deploy job **stays switched off** until you set the `EC2_HOST` variable (12.4), so the workflow is safe to push before the server exists. Until then you only get the CI checks.
+
+### 12.1 Before you start
+
+- The server is set up through section 10, and `https://<API_DOMAIN>/health` works.
+- The workflow files are on GitHub *(local)*: `git add -A`, `git commit -m "Add CI/CD"`, `git push`.
+- The server has `scripts/deploy.sh` (server): `cd ~/tomato && git pull`.
+
+### 12.2 Create a deploy key that can only deploy (server)
+
+GitHub Actions needs an SSH key to reach the server. Don't give it your personal `tomato-key.pem`, which can do anything. Create a separate key that's **only allowed to run `deploy.sh`**:
+
+```bash
+# 1. New key pair, without a passphrase (GitHub has to use it unattended)
+ssh-keygen -t ed25519 -f ~/gh_deploy -N "" -C "github-actions-deploy"
+
+# 2. Allow it, but lock it to the deploy script:
+#    restrict    = no shell, no port forwarding, no terminal
+#    command=... = whatever the client asks for, only this runs
+echo "restrict,command=\"bash /home/ubuntu/tomato/scripts/deploy.sh\" $(cat ~/gh_deploy.pub)" >> ~/.ssh/authorized_keys
+
+# 3. Test it: this should run a full deploy and end with "==> Deploy finished"
+ssh -i ~/gh_deploy -o StrictHostKeyChecking=accept-new ubuntu@localhost
+
+# 4. Show the PRIVATE key, then copy ALL of it, from -----BEGIN to -----END----- (for 12.4)
+cat ~/gh_deploy
+```
+
+After you've saved it in GitHub (12.4), delete both files from the server; only GitHub needs the private key:
+
+```bash
+rm ~/gh_deploy ~/gh_deploy.pub
+```
+
+> If this key ever leaks, the worst anyone can do with it is redeploy your current `main`.
+
+### 12.3 Let GitHub's runners reach port 22
+
+GitHub's runners connect from many changing IP addresses, so the section-2 SSH rule ("My IP") blocks them.
+
+EC2 → **Security Groups** → your group → **Edit inbound rules** → SSH rule → Source **Anywhere-IPv4 (0.0.0.0/0)** → Save.
+
+That's reasonable here because:
+- **Only keys can log in.** Ubuntu on EC2 disables password logins. Check with `sudo sshd -T | grep passwordauthentication`, which should print `passwordauthentication no`.
+- **The CI key is locked to `deploy.sh`** (12.2).
+
+The stricter alternative, with no open port 22 at all, is **AWS Systems Manager**: the workflow logs in to AWS (GitHub OIDC) and runs `deploy.sh` through `aws ssm send-command`. It's more setup; see 12.9.
+
+### 12.4 Add the secret and variables on GitHub
+
+GitHub → your repo → **Settings → Secrets and variables → Actions**:
+
+| Tab | Name | Value |
+|---|---|---|
+| **Secrets** → *New repository secret* | `EC2_SSH_KEY` | The private key from 12.2 step 4, all of it, including the `BEGIN`/`END` lines |
+| **Variables** → *New repository variable* | `EC2_HOST` | Your Elastic IP, or the API domain. **Setting this switches the deploy job on** |
+| Variables (optional) | `EC2_USER` | Only if not `ubuntu` |
+
+**Optional:** for a manual approval before each deploy, go to **Settings → Environments → production → Required reviewers** and add yourself. The `production` environment appears there after the first run.
+
+### 12.5 Protect `main`, so only green code deploys
+
+GitHub → **Settings → Branches → Add branch ruleset** (or *Add rule*) for `main`:
+- ✅ **Require a pull request before merging**
+- ✅ **Require status checks to pass**: add the 8 checks named `Check backend/...` and `Check frontend`. They show up in the search box after the workflow has run once.
+
+From then on, changes reach `main` only through pull requests with all checks passing. That matters because **Vercel deploys whatever lands on `main`, whether or not the checks passed.**
+
+### 12.6 First run
+
+1. GitHub → **Actions** tab → **CI/CD** → **Run workflow** → branch `main` → **Run workflow**.
+2. Open the run:
+   - The 8 **Check** jobs go green.
+   - **Deploy backend to EC2** streams the server's output: `==> Fetching latest code` … `==> Health check` … `OK: https://…/health` … `==> Deploy finished`.
+3. Open your Vercel site and test it (section 11).
+
+### 12.7 Day to day
+
+| You do | What happens |
+|---|---|
+| Push a branch / open a pull request | CI runs; Vercel comments a **preview URL**. Nothing reaches production |
+| Merge to `main`, **frontend or docs only** | CI → Vercel deploys. The deploy job runs but skips EC2 (the log says so) |
+| Merge to `main`, **backend changed** (`backend/`, `nginx/`, `scripts/`, `docker-compose*`) | CI → **EC2 deploy** (1–5 min, only changed images are rebuilt) and Vercel, in parallel |
+| Change an `.env` on the server | Not in git, so no deploy happens: `ssh` in, edit, `docker compose up -d` |
+| Change a Vercel environment variable | Vercel → Deployments → **Redeploy** |
+| Redeploy without a code change | Actions → CI/CD → **Run workflow** |
+
+> **A breaking API change** (the new frontend needs the new backend): Vercel finishes in about a minute and EC2 a few minutes later. Merge the backend change in its own pull request first, then the frontend.
+
+### 12.8 Rolling back
+
+| What broke | Fix |
+|---|---|
+| Backend | `git revert <bad-commit>` → push / merge → the pipeline deploys the previous code |
+| Backend, urgently | On the server: `cd ~/tomato && git reset --hard <good-commit> && docker compose up -d --build`. The next pipeline deploy moves it back to `main` |
+| Frontend | Vercel → **Deployments** → pick the last good one → **⋯ → Promote to Production** (instant) |
+
+Deploying **by hand** still works whenever you want it: `bash ~/tomato/scripts/deploy.sh` on the server, or `docker compose up -d --build <service>` for one service.
+
+### 12.9 Going further (optional)
+
+- **Build images in GitHub Actions instead of on the server.** Push them to GHCR or Amazon ECR, and have the server only `docker compose pull && up -d`. Deploys get faster, and a small instance never runs out of memory building. This needs an `image:` name per service in `docker-compose.yml`.
+- **Deploy without SSH:** AWS Systems Manager (`aws ssm send-command`), with GitHub OIDC → an IAM role. Port 22 can then be closed completely.
+- **More CI:** add `npm run lint` once the existing React lint errors are fixed (it fails today), and tests once there are some.
 
 ---
 
@@ -393,7 +516,14 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 | `nginx` keeps restarting | `docker compose logs nginx`. `cannot load certificate` → `API_DOMAIN` doesn't match the domain in `certbot certonly`, or the certificate wasn't issued. `duplicate "log_format"` → you have an old nginx config |
 | certbot: *Timeout during connect* / *unauthorized* | DNS doesn't point at `<EIP>` yet, port 80 isn't open in the security group, or nginx was still running (`docker compose stop nginx`) |
 | Build gets *Killed* / takes forever | Out of memory. Check `free -h` shows swap (section 4), or use a t3.medium |
-| `ssh: connect … timed out` | Your home IP changed. Edit the security group's SSH rule → *My IP* |
+| `ssh: connect … timed out` | Your home IP changed. Edit the security group's SSH rule → *My IP* (or *Anywhere* with CI/CD, section 12.3) |
+| CI/CD: **Deploy backend to EC2** is skipped | `EC2_HOST` variable not set (12.4), the push wasn't to `main`, or only frontend/docs changed (the log says *Skipping EC2*) |
+| CI/CD: `ssh: connect to host … port 22: Connection timed out` | The security group still allows SSH only from your IP (12.3) |
+| CI/CD: `Permission denied (publickey)` | `EC2_SSH_KEY` isn't the complete private key (it must include the `BEGIN`/`END` lines), or the `authorized_keys` line from 12.2 is missing |
+| CI/CD: `$'\r': command not found` in the deploy log | `deploy.sh` was committed with Windows line endings. With [.gitattributes](.gitattributes) in place, run `git add --renormalize .`, commit and push |
+| CI/CD: `could not read Username` during `git fetch` on the server | The repo is private. Give the server read access (a GitHub *deploy key* on the server's clone) |
+| CI/CD: `!! Health check failed` | The new code doesn't start. The log shows `docker compose ps` and recent nginx/gateway logs. Fix it, or roll back (12.8) |
+| CI: `npm ci` fails with *lock file out of sync* | Someone changed `package.json` without updating the lock file. Run `npm install` in that folder and commit `package-lock.json` |
 | Google: `origin_mismatch` | Add the exact Vercel URL to *Authorized JavaScript origins* (section 10.2) and wait a few minutes |
 | No restaurants | Location blocked, or you're more than 5 km from the seeded restaurants. Re-seed with `SEED_LAT`/`SEED_LNG` (section 8) |
 | WebSocket fails (no live updates) | DevTools → WS tab. The URL must be `wss://api…`. Check `docker compose logs realtime gateway1 gateway2` |
@@ -403,7 +533,9 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 
 ## 15. Security checklist
 
-- [ ] Security group allows only **22 (your IP), 80, 443**. MongoDB, RabbitMQ, the services and the gateways aren't published.
+- [ ] Security group allows only **22, 80, 443**. Port 22 is your IP only, or anywhere if CI/CD deploys over SSH (key-only logins, section 12.3). MongoDB, RabbitMQ, the services and the gateways aren't published.
+- [ ] The CI/CD deploy key is locked with `restrict,command=` to `deploy.sh`, and its private key exists only in the GitHub secret (section 12.2).
+- [ ] `main` is protected: pull requests plus passing checks (section 12.5).
 - [ ] Strong `RABBITMQ_PASS` and seed password; no `tomato123` admin in production.
 - [ ] `.env` files on the server are `chmod 600`. They're never committed (see [GITHUB_GUIDE.md](GITHUB_GUIDE.md)).
 - [ ] Optionally use **new** `JWT_SEC` and `INTERNAL_SERVICE_KEY` values for production, the same in every service `.env`, the gateway `.env`, and Vercel's `VITE_INTERNAL_SERVICE_KEY`.

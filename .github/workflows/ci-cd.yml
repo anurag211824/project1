@@ -1,0 +1,118 @@
+# CI/CD for Tomato. Setup: DEPLOYMENT.md, section 12.
+#
+#  CI  (every push and pull request): type-check the gateway and all 6 services,
+#      and build the frontend. A red check means "don't merge".
+#  CD  (push to main, after CI passes): if backend files changed, SSH into EC2 and run
+#      scripts/deploy.sh (git pull, rebuild containers, health check).
+#      The frontend is deployed separately by Vercel's GitHub integration.
+#
+#  The deploy job is skipped until the repository variable EC2_HOST is set, so this
+#  workflow is safe to push before the server exists.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # "Run workflow" button on the Actions tab: redeploys main
+
+# A newer push to the same pull request cancels the older check run.
+# Runs on main are never cancelled, so a deploy is never cut off halfway.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ------------------------------------------------------------------ CI
+  ci:
+    name: Check ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - backend/gateway
+          - backend/services/auth
+          - backend/services/restaurant
+          - backend/services/utils
+          - backend/services/realtime
+          - backend/services/rider
+          - backend/services/admin
+          - frontend
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check (backend) / build (frontend)
+        run: |
+          if [ "${{ matrix.package }}" = "frontend" ]; then
+            npm run build          # tsc -b && vite build
+          else
+            npx tsc --noEmit
+          fi
+
+  # ------------------------------------------------------------------ CD
+  deploy:
+    name: Deploy backend to EC2
+    needs: ci
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.EC2_HOST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # full history, to compare this push with the previous one
+
+      - name: Did the backend change?
+        id: changes
+        run: |
+          before="${{ github.event.before }}"
+          # Manual runs, first pushes and force-pushes: always deploy.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$before" "${{ github.sha }}")
+          echo "Changed files:"; echo "$changed"
+          if echo "$changed" | grep -qE '^(backend/|nginx/|scripts/|docker-compose)'; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+            echo "Only frontend/docs changed: Vercel deploys those. Skipping EC2."
+          fi
+
+      - name: Deploy over SSH
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # On the server this key is locked to one command: scripts/deploy.sh
+          # (authorized_keys "restrict,command=..."; DEPLOYMENT.md 12.2). Its output
+          # streams into this log, and its exit code fails or passes this step.
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 "$EC2_USER@$EC2_HOST"
