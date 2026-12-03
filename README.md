@@ -12,18 +12,21 @@ A food-delivery platform built as **microservices**: customers order from nearby
 | Data & messaging | MongoDB (geospatial `2dsphere` queries), RabbitMQ (payment and order-ready events) |
 | Realtime | Socket.IO |
 | Integrations | Google OAuth, Cloudinary (images), Razorpay / Stripe (payments) |
-| Infrastructure | Docker, Docker Compose, nginx (load balancer + static hosting) |
+| Infrastructure | Docker, Docker Compose, nginx (HTTPS reverse proxy + load balancer), AWS EC2, Vercel, Let's Encrypt |
 
 ## Architecture
 
 ```
-Browser ──► nginx :80 ──┬──► gateway1 ──┐
-                        └──► gateway2 ──┴──► auth · restaurant · utils · realtime · rider · admin
-                                                    │                    │
-                                                 MongoDB             RabbitMQ
+Browser ──► Vercel (React app)
+   │
+   └── API + WebSockets ──► nginx :443 (EC2) ──┬──► gateway1 ──┐
+                                               └──► gateway2 ──┴──► auth · restaurant · utils · realtime · rider · admin
+                                                                           │                    │
+                                                                        MongoDB             RabbitMQ
 ```
 
-- **nginx** serves the React app and load-balances `/api` and `/socket.io` across two gateway instances.
+- **The frontend** is a static React build on Vercel's CDN. It calls the API on its own domain.
+- **nginx** terminates HTTPS and load-balances `/api` and `/socket.io` across two gateway instances.
 - **The gateway** is the single entry point. It routes by path, proxies WebSockets, forwards the user identity, and blocks service-to-service endpoints from the outside.
 - **The services** talk to each other over HTTP (with an internal key) and RabbitMQ events:
   - payment success → restaurant
@@ -43,16 +46,22 @@ Browser ──► nginx :80 ──┬──► gateway1 ──┐
 ## Getting started
 
 ```bash
+# Backend (Docker)
 cp .env.example .env            # then create each service's .env (see LOCAL_SETUP.md, section 4)
 docker compose up -d --build
 docker compose cp scripts/seed.js mongo:/tmp/seed.js
 docker compose exec mongo mongosh --quiet Zomato_Clone /tmp/seed.js
+
+# Frontend (Vite), pointed at nginx on port 80
+cd frontend && npm install
+VITE_API_URL=http://localhost npm run dev      # PowerShell: $env:VITE_API_URL="http://localhost"; npm run dev
 ```
 
-Open **http://localhost** and log in with `customer@tomato.test` / `tomato123`.
+Open **http://localhost:5173** and log in with `customer@tomato.test` / `tomato123`.
 
 📘 **Full setup** (local dev and Docker, every `.env`, test accounts, troubleshooting): [LOCAL_SETUP.md](LOCAL_SETUP.md)
 🐙 **Git and GitHub workflow:** [GITHUB_GUIDE.md](GITHUB_GUIDE.md)
+🚀 **Deploy** (backend on AWS EC2 with HTTPS, frontend on Vercel): [DEPLOYMENT.md](DEPLOYMENT.md)
 
 ## Project structure
 
@@ -60,7 +69,8 @@ Open **http://localhost** and log in with `customer@tomato.test` / `tomato123`.
 backend/gateway/        API gateway
 backend/services/       auth, restaurant, utils, realtime, rider, admin
 frontend/               React app
-nginx/                  nginx.conf + Dockerfile (builds and serves the frontend)
+nginx/                  nginx.conf (HTTP, local) + nginx.prod.conf.template (HTTPS, EC2)
 scripts/seed.js         demo data: 10 restaurants + test accounts
-docker-compose.yml      full stack
+docker-compose.yml      backend stack (local Docker and EC2)
+docker-compose.prod.yml production overrides: HTTPS on EC2
 ```

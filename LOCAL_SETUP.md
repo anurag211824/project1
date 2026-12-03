@@ -1,33 +1,43 @@
 # Tomato – Setup Guide
 
-A food-delivery app built as **6 Node.js/TypeScript microservices** behind an **API gateway**, with a **React (Vite) frontend**. The services talk through **MongoDB**, **RabbitMQ** and **Socket.IO**. In Docker, **nginx** load-balances two gateway instances and serves the frontend.
+A food-delivery app built as **6 Node.js/TypeScript microservices** behind an **API gateway**, with a **React (Vite) frontend**. The services talk through **MongoDB**, **RabbitMQ** and **Socket.IO**. In Docker, **nginx** load-balances two gateway instances and is the single entry point for the **API only**. The frontend isn't in Docker: locally it runs on the Vite dev server, and in production it's hosted on **Vercel**.
 
-There are two ways to run it:
+Two ways to run it locally, plus production:
 
-| | **A. Local dev** (section 6) | **B. Full Docker** (section 7) |
-|---|---|---|
-| Services, gateway, frontend | Node on your machine (`npm run dev`, auto-reload) | Docker containers |
-| MongoDB + RabbitMQ | Docker containers | Docker containers |
-| nginx | not used | load-balances `gateway1` + `gateway2` |
-| Open the app at | http://localhost:5173 | http://localhost |
-| Use it for | writing code | testing the production-like setup |
+| | **A. Local dev** (section 6) | **B. Docker backend** (section 7) | **Production** ([DEPLOYMENT.md](DEPLOYMENT.md)) |
+|---|---|---|---|
+| Services + gateway | Node on your machine (`npm run dev`, auto-reload) | Docker containers | Docker containers on AWS EC2 |
+| MongoDB + RabbitMQ | Docker containers | Docker containers | Docker containers on EC2 |
+| nginx | not used | API only: load-balances `gateway1` + `gateway2` on port 80 | same, plus HTTPS on 443 |
+| Frontend | Vite dev server | Vite dev server | Vercel |
+| API URL the frontend calls (`VITE_API_URL`) | `http://localhost:8000` (gateway) | `http://localhost` (nginx) | `https://api.<your-domain>` |
+| Open the app at | http://localhost:5173 | http://localhost:5173 | `https://<project>.vercel.app` |
+| Use it for | writing backend code | testing the production-like backend | the live site |
 
-### Quick start (this machine runs option B, Docker)
+### Quick start (this machine runs option B, Docker backend)
 
 All `.env` files already exist. Every day:
 
 1. Start **Docker Desktop** and wait until it says *Engine running*.
-2. From the project root in PowerShell:
+2. Start the backend, from the project root in PowerShell:
    ```powershell
    docker compose up -d
    ```
-3. After about 20 seconds, open **http://localhost**. Check http://localhost/health shows `"status":"ok"`.
-4. Log in with `customer@tomato.test` / `tomato123` (customer + admin). Other accounts are in section 8.
-5. When done: `docker compose down` (your data is kept).
+3. Start the frontend, in a **second** PowerShell window:
+   ```powershell
+   cd C:\ResumeProject\tomato-code\frontend
+   $env:VITE_API_URL = "http://localhost"   # point Vite at nginx instead of :8000
+   npm run dev
+   ```
+4. Check http://localhost/health shows `"status":"ok"`, then open **http://localhost:5173**.
+5. Log in with `customer@tomato.test` / `tomato123` (customer + admin). Other accounts are in section 8.
+6. When done: Ctrl+C in the frontend window, then `docker compose down` (your data is kept).
 
-After changing code: `docker compose up -d --build`. Something wrong? `docker compose ps` and `docker compose logs -f <service>`, then see section 10.
+Opening `http://localhost` on its own gives **404**. That's expected: nginx only serves `/api`, `/socket.io` and `/health` now.
 
-Setting up from scratch (new machine or fresh clone)? Follow sections 2–4, then section 7.
+After changing backend code: `docker compose up -d --build`. Frontend changes reload by themselves. Something wrong? `docker compose ps` and `docker compose logs -f <service>`, then see section 10.
+
+Setting up from scratch (new machine or fresh clone)? Follow sections 2–5, then section 7. Deploying? See [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 ## 1. Architecture
@@ -47,12 +57,16 @@ tomato-code/
 │       └── admin/               verify restaurants & riders                     :5006
 ├── frontend/                    React + Vite + Tailwind                         :5173
 ├── nginx/
-│   ├── nginx.conf               load balancer + WebSocket proxy + serves the SPA
-│   └── Dockerfile               builds the frontend, packages it with nginx
+│   ├── nginx.conf               API reverse proxy: load balancer + WebSocket proxy, HTTP :80
+│   ├── nginx.prod.conf.template the same with HTTPS :443, for EC2 (via docker-compose.prod.yml)
+│   └── Dockerfile               old (built the frontend into nginx); no longer used
 ├── scripts/seed.js              demo data (10 restaurants, test accounts)
-├── docker-compose.yml           the full stack (option B)
+├── docker-compose.yml           backend stack (option B, and production)
+├── docker-compose.prod.yml      production overrides: HTTPS on EC2
 ├── start-all.ps1 / stop-all.ps1 start/stop everything for local dev (option A)
-├── .env / .env.example          values docker-compose substitutes (option B only)
+├── .env / .env.example          values docker-compose substitutes (option B and production)
+├── DEPLOYMENT.md                deploy: backend on EC2, frontend on Vercel
+├── GITHUB_GUIDE.md              git / GitHub workflow
 └── .gitignore                   keeps every .env and node_modules out of git
 ```
 
@@ -60,18 +74,22 @@ tomato-code/
 
 ```
 A. Local dev
-   Browser ──► gateway :8000 ──► auth / restaurant / utils / realtime / rider / admin
+   Browser (Vite :5173) ──► gateway :8000 ──► auth / restaurant / utils / realtime / rider / admin
 
-B. Docker
-   Browser ──► nginx :80 ──┬──► gateway1 :8000 ──┐
-                           └──► gateway2 :8000 ──┴──► auth / restaurant / utils / realtime / rider / admin
-                                                                │                │
-                                                             MongoDB          RabbitMQ
+B. Docker backend
+   Browser (Vite :5173) ──► nginx :80 ──┬──► gateway1 :8000 ──┐
+                                        └──► gateway2 :8000 ──┴──► auth / restaurant / utils / realtime / rider / admin
+                                                                             │                │
+                                                                          MongoDB          RabbitMQ
+
+Production (DEPLOYMENT.md)
+   Browser (Vercel, https) ──► nginx :443 on EC2 ──► gateway1 / gateway2 ──► services
 ```
 
 - The **frontend knows exactly one URL**, `VITE_API_URL` (see [frontend/src/main.tsx](frontend/src/main.tsx)). It never calls a service directly.
+- **The frontend and API are always on different origins** (`:5173` vs `:8000` or `:80` locally; `vercel.app` vs your API domain in production), so CORS applies. The services allow any origin. The gateway's own responses (`/health`, 404s) allow the origin(s) in `FRONTEND_URL`.
 - **Services call each other directly** (e.g. restaurant → utils for image uploads), never through the gateway. Those calls carry an `x-internal-key` header equal to `INTERNAL_SERVICE_KEY`.
-- In Docker, **only nginx (port 80) and the RabbitMQ dashboard (15673) are reachable** from your machine. Services and gateways are on the internal Docker network only.
+- In Docker, **only nginx is reachable** from your machine: port 80, plus 443 in production. MongoDB, RabbitMQ (including its dashboard), the services and the gateways stay on the internal Docker network.
 
 ### What the gateway does
 
@@ -92,6 +110,7 @@ B. Docker
 2. **Blocks internal-only endpoints** with 404: `/api/upload`, `/api/order/payment`, `/api/order/assign/rider`, `/api/order/current/rider`, `/api/order/update/status/rider`.
 3. **Reads the JWT** (if any) and forwards `x-user-id` / `x-user-role` to the service. It also strips those headers if a client sends them, so they can't be spoofed. It never rejects a request itself: each service still verifies the token and returns its own 401.
 4. **Returns `502 {"message":"<service> service is unavailable"}`** when a service is down, and adds an `x-gateway-instance` header to every response.
+5. **Adds CORS headers to its own responses** (`/health`, the 404 fallback) for the origins in `CORS_ORIGINS`, or `FRONTEND_URL` if that isn't set (comma-separated). Proxied responses keep the CORS headers the services set.
 
 `http-proxy-middleware` is used (rather than `express-http-proxy`) because it can forward **WebSocket upgrades** for Socket.IO.
 
@@ -127,7 +146,7 @@ Rider accepts / updates status ──► rider ──HTTP (x-internal-key)──
 ### Google OAuth
 
 1. [Google Cloud Console](https://console.cloud.google.com/) → *APIs & Services* → *Credentials* → *Create OAuth client ID* → **Web application**.
-2. **Authorized JavaScript origins:** add **`http://localhost:5173`** (local dev) **and `http://localhost`** (Docker).
+2. **Authorized JavaScript origins:** add **`http://localhost:5173`**. That covers options A and B, since the app always runs on Vite's port locally. For production, also add your Vercel URL ([DEPLOYMENT.md](DEPLOYMENT.md), section 10.2). `http://localhost` (port 80) is no longer needed, because nginx doesn't serve pages any more.
 3. No redirect URI is needed; the backend uses the `postmessage` flow.
 4. Put the **Client ID** in **both** `GOOGLE_CLIENT_ID` (auth `.env`) **and** the `clientId` in [frontend/src/main.tsx](frontend/src/main.tsx). They must match.
 5. Put the **Client Secret** in `GOOGLE_CLIENT_SECRET` (auth `.env`).
@@ -259,7 +278,10 @@ UTILS_SERVICE=http://localhost:5002
 REALTIME_SERVICE=http://localhost:5004
 RIDER_SERVICE=http://localhost:5005
 ADMIN_SERVICE=http://localhost:5006
+FRONTEND_URL=http://localhost:5173
 ```
+
+`FRONTEND_URL` is the origin allowed in CORS headers on the gateway's own responses. In Docker it's overridden from the root `.env`. To allow several origins, set `CORS_ORIGINS=https://a.example,https://b.example` instead.
 
 ### `frontend/.env`
 
@@ -269,9 +291,17 @@ VITE_INTERNAL_SERVICE_KEY=<shared internal key>
 VITE_STRIPE_PUBLISHABLE_KEY=<pk_test_... or leave a placeholder>
 ```
 
-`VITE_API_URL` is the gateway for local dev. The Docker build leaves it **empty**, so the app calls the same address it was opened from (nginx). That's why the Docker version works on `http://localhost`, a LAN IP from your phone, or any domain without rebuilding.
+`VITE_API_URL` is where the frontend sends API calls, and it depends on how you run:
 
-### Root `.env` (Docker only)
+| Run mode | `VITE_API_URL` | How to set it |
+|---|---|---|
+| A. Local dev | `http://localhost:8000` (gateway) | the value in `frontend/.env` |
+| B. Docker backend | `http://localhost` (nginx) | `$env:VITE_API_URL = "http://localhost"` in the PowerShell window **before** `npm run dev`. A variable set in the shell takes priority over `.env`, so you don't have to edit the file |
+| Production | `https://api.<your-domain>` | Vercel → Project → Settings → Environment Variables ([DEPLOYMENT.md](DEPLOYMENT.md), section 9) |
+
+If it's empty, the app calls the address it was opened from (`window.location.origin`).
+
+### Root `.env` (Docker and production)
 
 Copy [.env.example](.env.example) to `.env`:
 
@@ -279,11 +309,21 @@ Copy [.env.example](.env.example) to `.env`:
 RABBITMQ_USER=admin
 RABBITMQ_PASS=<same password as in RABBITMQ_URL>
 HTTP_PORT=80
+FRONTEND_URL=http://localhost:5173
+
+# Production (EC2) only, see DEPLOYMENT.md
+# API_DOMAIN=api.example.com
+# COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 ```
+
+- **`FRONTEND_URL`** is the frontend's origin, without a trailing slash. `docker-compose.yml` passes it to every service: the gateway uses it for CORS and utils for Stripe redirects. Locally it's `http://localhost:5173`; on EC2 it's your Vercel URL.
+- **`API_DOMAIN` / `COMPOSE_FILE`** switch nginx to HTTPS on the EC2 server ([DEPLOYMENT.md](DEPLOYMENT.md), section 7). Leave them out locally.
 
 ---
 
-## 5. Install dependencies (option A only, once)
+## 5. Install dependencies (once)
+
+Option A needs all of these. Option B only needs the **frontend** line, since the backend is built inside Docker.
 
 From the project root, in PowerShell:
 
@@ -366,40 +406,45 @@ See section 8 for what it creates. In **Git Bash**, run `export MSYS_NO_PATHCONV
 
 ---
 
-## 7. Option B: Full Docker (nginx + 2 gateways)
+## 7. Option B: Docker backend (nginx + 2 gateways)
 
-Everything runs in containers from [docker-compose.yml](docker-compose.yml). You don't need Node.js, `npm install`, or the `tomato-mongo` / `tomato-rabbitmq` containers from option A. Compose creates its own MongoDB and RabbitMQ.
+The whole **backend** runs in containers from [docker-compose.yml](docker-compose.yml): MongoDB, RabbitMQ, the 6 services, 2 gateways and nginx. You don't need `npm install` for the backend, or the `tomato-mongo` / `tomato-rabbitmq` containers from option A; compose creates its own MongoDB and RabbitMQ. The **frontend** runs on your machine with Vite, as in production where it's on Vercel.
 
 ```
-http://localhost ──► nginx ──┬──► gateway1 ──┐
-                             └──► gateway2 ──┴──► auth · restaurant · utils · realtime · rider · admin
-                                                         │                   │
-                                                      mongo              rabbitmq
+http://localhost:5173 (Vite) ──► http://localhost (nginx) ──┬──► gateway1 ──┐
+                                                            └──► gateway2 ──┴──► auth · restaurant · utils · realtime · rider · admin
+                                                                                        │                   │
+                                                                                     mongo              rabbitmq
 ```
 
 | Container | Image / build | Reachable from your machine? |
 |---|---|---|
-| `nginx` | [nginx/Dockerfile](nginx/Dockerfile) (builds the frontend) | **Yes: http://localhost** (port `HTTP_PORT`, default 80) |
+| `nginx` | `nginx:alpine` + [nginx/nginx.conf](nginx/nginx.conf) mounted read-only | **Yes: http://localhost** (port `HTTP_PORT`, default 80). API only: `/api`, `/socket.io`, `/health`; everything else is 404 |
 | `gateway1`, `gateway2` | [backend/gateway/Dockerfile](backend/gateway/Dockerfile) | No (only through nginx) |
 | `auth`, `restaurant`, `utils`, `realtime`, `rider`, `admin` | `backend/services/<name>/Dockerfile` | No |
 | `mongo` | `mongo:7`, volume `tomato_mongo-data` | No |
-| `rabbitmq` | `rabbitmq:3-management`, volume `tomato_rabbitmq-data` | Dashboard only: **http://localhost:15673** |
+| `rabbitmq` | `rabbitmq:3-management`, volume `tomato_rabbitmq-data` | No (the dashboard isn't published; see 7.5 for the CLI) |
 
 ### 7.1 One-time setup
 
-1. **Install and start Docker Desktop.**
+1. **Install and start Docker Desktop**, and **Node.js** for the frontend (section 2).
 2. **Create every `.env` file** from section 4:
    - `backend/services/{auth,restaurant,utils,realtime,rider,admin}/.env`
    - `backend/gateway/.env`
    - `frontend/.env`
    - the root `.env` (copy [.env.example](.env.example))
 
-   Inside Docker, the `localhost` URLs in those files are **automatically replaced** with container names (`mongodb://mongo:27017`, `http://auth:5000`, …) by `docker-compose.yml`, so you don't edit them.
-3. **Root `.env`:** set `RABBITMQ_USER` / `RABBITMQ_PASS`. Compose creates the RabbitMQ container with these and builds every service's `RABBITMQ_URL` from them. Keep `HTTP_PORT=80` unless port 80 is taken.
-4. **Google login (optional):** in Google Cloud Console → your OAuth client → *Authorized JavaScript origins*, add **`http://localhost`**. If you use another `HTTP_PORT`, add `http://localhost:<port>` instead. Email/password login works without this.
-5. **Port 80 must be free.** Check with `Get-NetTCPConnection -LocalPort 80 -State Listen`. If option A is running, stop it first with `powershell -ExecutionPolicy Bypass -File .\stop-all.ps1`.
+   Inside Docker, the `localhost` URLs in the backend files are **automatically replaced** with container names (`mongodb://mongo:27017`, `http://auth:5000`, …) by `docker-compose.yml`, so you don't edit them.
+3. **Root `.env`:**
+   - set `RABBITMQ_USER` / `RABBITMQ_PASS`; compose creates RabbitMQ with these and builds every service's `RABBITMQ_URL` from them.
+   - `FRONTEND_URL=http://localhost:5173`.
+   - Keep `HTTP_PORT=80` unless port 80 is taken.
+   - **Don't** set `API_DOMAIN` / `COMPOSE_FILE` locally; those are for EC2.
+4. **Frontend dependencies:** `cd frontend; npm install` (section 5).
+5. **Google login (optional):** `http://localhost:5173` must be in *Authorized JavaScript origins* (section 3). Email/password login works without it.
+6. **Port 80 must be free.** Check with `Get-NetTCPConnection -LocalPort 80 -State Listen`. If option A is running, stop it first with `powershell -ExecutionPolicy Bypass -File .\stop-all.ps1`.
 
-### 7.2 Build and start
+### 7.2 Build and start the backend
 
 From the project root:
 
@@ -407,7 +452,7 @@ From the project root:
 docker compose up -d --build
 ```
 
-The first build takes a few minutes: it installs dependencies and compiles 6 services, the gateway and the frontend. Later starts take seconds.
+The first build takes a few minutes: it installs dependencies and compiles the 6 services and the gateway. nginx uses the stock image, so there's nothing to build for it. Later starts take seconds.
 
 Startup order, handled by compose:
 1. `mongo` and `rabbitmq` start and become **healthy**.
@@ -421,7 +466,7 @@ Check that everything is up:
 docker compose ps
 ```
 
-All 11 containers should be `running`, and `mongo` / `rabbitmq` should show `(healthy)`.
+All 11 containers should be `running`, and `mongo` / `rabbitmq` should show `(healthy)`. Then http://localhost/health should return `{"status":"ok",...}`.
 
 ### 7.3 Seed the database (first run, or after `down -v`)
 
@@ -440,13 +485,23 @@ docker compose exec -e SEED_LAT=28.6315 -e SEED_LNG=77.2167 mongo mongosh --quie
 
 The data lives in the `tomato_mongo-data` volume, so it survives `docker compose down` and restarts.
 
-### 7.4 Open the app
+### 7.4 Start the frontend and open the app
+
+In a second PowerShell window:
+
+```powershell
+cd C:\ResumeProject\tomato-code\frontend
+$env:VITE_API_URL = "http://localhost"
+npm run dev
+```
+
+`$env:VITE_API_URL` overrides the `http://localhost:8000` in `frontend/.env` (that's option A's gateway port) for this window only.
 
 | URL | What |
 |---|---|
-| **http://localhost** | The app. Log in with `customer@tomato.test` / `tomato123` |
+| **http://localhost:5173** | The app. Log in with `customer@tomato.test` / `tomato123` |
 | http://localhost/health | Gateway health. Refresh a few times: `instance` alternates between **gateway1** and **gateway2**, which is nginx load balancing |
-| http://localhost:15673 | RabbitMQ dashboard (user/password from the root `.env`) |
+| http://localhost | **404**, as expected: nginx serves only the API |
 
 Allow location access in the browser. Customers only see restaurants within 5 km.
 
@@ -460,10 +515,12 @@ Allow location access in the browser. Customers only see restaurants within 5 km
 | Follow all logs | `docker compose logs -f` |
 | Logs of one service | `docker compose logs -f restaurant` |
 | Gateway + nginx logs (see which gateway served each request) | `docker compose logs -f gateway1 gateway2 nginx` |
-| Rebuild after a code change (all) | `docker compose up -d --build` |
+| Rebuild after a backend code change (all) | `docker compose up -d --build` |
 | Rebuild one service | `docker compose up -d --build restaurant` |
-| Rebuild the frontend | `docker compose up -d --build nginx` |
+| Frontend change | nothing: Vite reloads it |
+| Check nginx config / apply an edited `nginx/nginx.conf` | `docker compose exec nginx nginx -t`, then `docker compose restart nginx` |
 | Apply an edited `.env` | `docker compose up -d --force-recreate <service>` |
+| RabbitMQ queues (dashboard isn't published) | `docker compose exec rabbitmq rabbitmqctl list_queues name messages consumers` |
 | Open a shell in a container | `docker compose exec restaurant sh` |
 | MongoDB shell | `docker compose exec mongo mongosh Zomato_Clone` |
 | Make someone admin | `docker compose exec mongo mongosh --quiet Zomato_Clone --eval 'db.users.updateOne({email:"you@example.com"},{$set:{role:"admin"}})'` |
@@ -471,27 +528,38 @@ Allow location access in the browser. Customers only see restaurants within 5 km
 
 ### 7.6 Changing the port
 
-To serve on e.g. port 8080:
+To run nginx on e.g. port 8080:
 1. Set `HTTP_PORT=8080` in the root `.env`.
-2. Run `docker compose up -d nginx`. No rebuild is needed: the Docker frontend calls the same address it was loaded from.
-3. Add `http://localhost:8080` to Google's authorized origins.
+2. Run `docker compose up -d nginx`.
+3. Start the frontend with `$env:VITE_API_URL = "http://localhost:8080"`.
 
-### 7.7 Open the app on your phone (same Wi-Fi)
+Google's authorized origins don't change, since the app is still on `http://localhost:5173`.
 
-nginx listens on all network interfaces, so any device on your Wi-Fi can open the app through your PC's IP address.
+### 7.7 Open the app on your phone
+
+**Easiest: use the deployed site.** Once it's on Vercel ([DEPLOYMENT.md](DEPLOYMENT.md)), open `https://<project>.vercel.app` on the phone. It's HTTPS, so GPS and Google sign-in both work.
+
+**On the same Wi-Fi, against your PC:**
 
 1. **Find your PC's Wi-Fi IP.** In PowerShell run `ipconfig` and look for **IPv4 Address** under *Wireless LAN adapter Wi-Fi* (e.g. `192.168.0.107`). It can change when you reconnect to Wi-Fi.
-2. **Connect the phone to the same Wi-Fi** and open **`http://<PC-IP>`** (e.g. `http://192.168.0.107`). Use `http://`, not https.
-3. **Log in with email and password** (e.g. `customer@tomato.test` / `tomato123`). Google sign-in doesn't work here, because Google doesn't accept IP addresses as authorized origins.
-4. **Location: mobile browsers block GPS on `http://` IP addresses.** They only allow it on `https://` or `localhost`. Without location, the home page shows no restaurants.
-   - **Android (Chrome):** open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter `http://192.168.0.107` (your PC IP), set it to **Enabled**, tap **Relaunch**, then allow location when the app asks.
-   - **iPhone (Safari):** there's no such setting; iOS needs HTTPS. Test location features on the PC or an Android phone.
-5. Restaurants appear only within **5 km of the phone's location**. If you're elsewhere, re-seed near you (section 7.3, `SEED_LAT` / `SEED_LNG`).
+2. **Start the frontend so other devices can reach it**, with the API pointed at your PC's IP (on the phone, `localhost` means the phone itself):
+   ```powershell
+   cd C:\ResumeProject\tomato-code\frontend
+   $env:VITE_API_URL = "http://192.168.0.107"
+   npm run dev -- --host
+   ```
+   Vite prints a **Network** URL like `http://192.168.0.107:5173`.
+3. **On the phone** (same Wi-Fi), open that URL (`http://`, not https).
+4. **Log in with email and password.** Google sign-in doesn't work here, because Google doesn't accept IP addresses as authorized origins.
+5. **Location: mobile browsers block GPS on `http://` IP addresses.** Without it, the home page shows no restaurants.
+   - **Android (Chrome):** open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter `http://192.168.0.107:5173` (with the port), set it to **Enabled**, tap **Relaunch**, then allow location.
+   - **iPhone (Safari):** there's no such setting; use the deployed HTTPS site.
+6. Restaurants appear only within **5 km of the phone's location**. If you're elsewhere, re-seed near you (section 7.3, `SEED_LAT` / `SEED_LNG`).
 
 **If the page doesn't load on the phone:**
 - Check the PC and phone are on the same Wi-Fi; guest networks often block devices from seeing each other.
-- Make sure Windows Firewall allows **Docker Desktop Backend** for your network type: *Windows Security → Firewall & network protection → Allow an app through firewall*.
-- Test from the PC first: `http://<PC-IP>` should load in the PC's browser.
+- **Windows Firewall** must allow both **Node.js** (Vite, port 5173) and **Docker Desktop Backend** (nginx, port 80) for your network type: *Windows Security → Firewall & network protection → Allow an app through firewall*. Windows usually asks for Node.js the first time you run with `--host`.
+- Test from the PC first: `http://<PC-IP>:5173` should load in the PC's browser.
 
 ---
 ## 8. Demo data and test accounts
@@ -577,7 +645,7 @@ Restaurants and riders are matched by distance, so test all roles from the same 
 
 | Symptom | Cause / fix |
 |---|---|
-| Toast: **"Server not reachable"** | A backend app is down. Check `http://localhost:8000/health` (A) or `docker compose ps` (B) |
+| Toast: **"Server not reachable"** | A backend app is down, or `VITE_API_URL` points at the wrong place. Check `http://localhost:8000/health` (A) or `http://localhost/health` + `docker compose ps` (B) |
 | `{"message":"restaurant service is unavailable"}` (502) | The gateway is up but that service isn't. Check its window or `docker compose logs <service>` |
 | `{"message":"Not found"}` on `/api/upload` or `/api/order/payment/...` | Expected: blocked internal-only route |
 | restaurant / rider / utils crash with `ECONNREFUSED ...:5672` | RabbitMQ isn't running → `docker start tomato-rabbitmq` |
@@ -586,7 +654,7 @@ Restaurants and riders are matched by distance, so test all roles from the same 
 | Adding a restaurant → 500, utils log shows `403 missing permissions` | The Cloudinary key lacks upload permission. Use the Root/Admin key |
 | Mongo `ECONNREFUSED 127.0.0.1:27017` | `docker start tomato-mongo` |
 | Data "disappeared" | A native Windows MongoDB service answers on `127.0.0.1:27017`. See the note in section 6.1 |
-| Google login: `origin not allowed` | Add `http://localhost:5173` (A) / `http://localhost` (B) to *Authorized JavaScript origins*; the client ID in `main.tsx` must match `GOOGLE_CLIENT_ID` |
+| Google login: `origin not allowed` | Add `http://localhost:5173` (A and B) or your Vercel URL (production) to *Authorized JavaScript origins*; the client ID in `main.tsx` must match `GOOGLE_CLIENT_ID` |
 | `Please Login - Jwt error` from one service | That service's `JWT_SEC` differs from auth's |
 | `403 Forbidden` between services | `INTERNAL_SERVICE_KEY` mismatch |
 | Logged in but still the old role / no Admin button | Log out and back in (the role lives in the token) |
@@ -596,8 +664,11 @@ Restaurants and riders are matched by distance, so test all roles from the same 
 | Port already in use | `Get-NetTCPConnection -LocalPort 5001 \| Select OwningProcess`, then `Stop-Process -Id <pid>` |
 | A service window shows nothing / service never listens | Read `logs\<name>.log`. Make sure its `npm run dev` is `tsx watch src/index.ts`, not the old `tsc --watch` + `node --watch` |
 | Docker: a service keeps restarting | `docker compose logs <service>`. Usually a missing `.env` value |
-| Docker: app loads but every API call fails | Check `docker compose ps` (gateways running?) and `docker compose logs -f gateway1 gateway2`. After frontend changes run `docker compose up -d --build nginx` |
-| Phone: page loads but no restaurants | The browser blocked location on `http://` (section 7.7), or the phone is more than 5 km from the restaurants |
+| Docker: app loads but every API call fails | The frontend is still calling `:8000`: start Vite with `$env:VITE_API_URL = "http://localhost"` (section 7.4). Otherwise check `docker compose ps` (gateways running?) and `docker compose logs -f gateway1 gateway2` |
+| Docker: `http://localhost` shows 404 | Expected. nginx serves only the API; open the app at `http://localhost:5173` |
+| Docker: `nginx` keeps restarting | `docker compose logs nginx`. `duplicate "log_format" name "main"` means an old `nginx/nginx.conf` (the format must not be called `main`). Check with `docker compose exec nginx nginx -t` |
+| Phone: page loads but no restaurants | The browser blocked location on `http://` (section 7.7), or the phone is more than 5 km from the restaurants. The deployed HTTPS site avoids the location problem |
+| Phone: page loads but logging in fails | `VITE_API_URL` is `http://localhost`, which on the phone is the phone itself. Use your PC's IP (section 7.7) |
 
 ---
 
@@ -607,4 +678,5 @@ Restaurants and riders are matched by distance, so test all roles from the same 
 - **`VITE_INTERNAL_SERVICE_KEY` is exposed to the browser.** `VITE_*` values end up in the JS bundle. The rider map uses this key to post live location to `/api/v1/internal/emit`, so anyone could broadcast socket events. Better: the rider app sends its location to the rider service (JWT-authenticated), which forwards it to realtime. Then remove `/api/v1/internal` from the gateway routes.
 - **The Google Client ID is hardcoded** in [frontend/src/main.tsx](frontend/src/main.tsx). A `VITE_GOOGLE_CLIENT_ID` env var would be cleaner.
 - **The services still verify the JWT themselves** even though the gateway forwards `x-user-id`. That's fine as defence in depth. Trusting the gateway headers alone is only safe when services are unreachable except through the gateway, as in Docker.
-- **Every service allows any origin** (`app.use(cors())`). Behind nginx everything is same-origin, so CORS can be locked down to your real domain in production.
+- **Every service allows any origin** (`app.use(cors())`). The gateway already restricts its own responses to `FRONTEND_URL`. For production, the services could be locked down the same way, to the Vercel domain.
+- **`nginx/Dockerfile` is no longer used.** It built the frontend into the nginx image before the frontend moved to Vercel. It can be deleted.

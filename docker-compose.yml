@@ -1,35 +1,203 @@
-# Tomato – full stack in Docker
-#
-#   Browser ──► nginx :80 ──┬─► gateway1 :8000 ─┐
-#   (frontend + /api +      └─► gateway2 :8000 ─┴─► auth / restaurant / utils / realtime / rider / admin
-#    /socket.io)                                       │            │
-#                                                    MongoDB     RabbitMQ
-#
-# Start:   docker compose up -d --build
-# Seed:    see LOCAL_SETUP.md section 7
-# Stop:    docker compose down          (add -v to also delete the database)
-#
-# Only nginx (port ${HTTP_PORT}) and the RabbitMQ dashboard (15673) are published.
-# Everything else is reachable only inside the Docker network.
+# # Tomato – full stack in Docker
+# #
+# #   Browser ──► nginx :80 ──┬─► gateway1 :8000 ─┐
+# #   (frontend + /api +      └─► gateway2 :8000 ─┴─► auth / restaurant / utils / realtime / rider / admin
+# #    /socket.io)                                       │            │
+# #                                                    MongoDB     RabbitMQ
+# #
+# # Start:   docker compose up -d --build
+# # Seed:    see LOCAL_SETUP.md section 7
+# # Stop:    docker compose down          (add -v to also delete the database)
+# #
+# # Only nginx (port ${HTTP_PORT}) and the RabbitMQ dashboard (15673) are published.
+# # Everything else is reachable only inside the Docker network.
+
+# name: tomato
+
+# x-service: &service
+#   restart: unless-stopped
+#   networks: [tomato]
+
+# x-service-env: &service-env
+#   # Override the localhost URLs from each service's .env with container names.
+#   MONGO_URI: mongodb://mongo:27017
+#   RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+#   AUTH_SERVICE: http://auth:5000
+#   RESTAURANT_SERVICE: http://restaurant:5001
+#   UTILS_SERVICE: http://utils:5002
+#   REALTIME_SERVICE: http://realtime:5004
+#   RIDER_SERVICE: http://rider:5005
+#   ADMIN_SERVICE: http://admin:5006
+#   FRONTEND_URL: http://localhost:${HTTP_PORT:-80}
+
+# x-needs-db-and-queue: &needs-db-and-queue
+#   depends_on:
+#     mongo:
+#       condition: service_healthy
+#     rabbitmq:
+#       condition: service_healthy
+
+# services:
+#   # ---------------------------------------------------------------- infrastructure
+#   mongo:
+#     <<: *service
+#     image: mongo:7
+#     volumes:
+#       - mongo-data:/data/db
+#     healthcheck:
+#       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+#       interval: 10s
+#       timeout: 5s
+#       retries: 10
+
+#   rabbitmq:
+#     <<: *service
+#     image: rabbitmq:3-management
+#     environment:
+#       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+#       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+#     ports:
+#       - "15673:15672" # management UI (15672 is used by the standalone dev container)
+#     volumes:
+#       - rabbitmq-data:/var/lib/rabbitmq
+#     healthcheck:
+#       # check_port_connectivity (not "ping"): only healthy once port 5672 accepts
+#       # connections, so restaurant/rider/utils don't connect too early and crash.
+#       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+#       interval: 5s
+#       timeout: 10s
+#       retries: 20
+#       start_period: 10s
+
+#   # ---------------------------------------------------------------- microservices
+#   auth:
+#     <<: *service
+#     build: ./backend/services/auth
+#     env_file: ./backend/services/auth/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5000
+#     depends_on:
+#       mongo:
+#         condition: service_healthy
+
+#   restaurant:
+#     <<: [*service, *needs-db-and-queue]
+#     build: ./backend/services/restaurant
+#     env_file: ./backend/services/restaurant/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5001
+
+#   utils:
+#     <<: *service
+#     build: ./backend/services/utils
+#     env_file: ./backend/services/utils/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5002
+#     depends_on:
+#       rabbitmq:
+#         condition: service_healthy
+
+#   realtime:
+#     <<: *service
+#     build: ./backend/services/realtime
+#     env_file: ./backend/services/realtime/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5004
+
+#   rider:
+#     <<: [*service, *needs-db-and-queue]
+#     build: ./backend/services/rider
+#     env_file: ./backend/services/rider/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5005
+
+#   admin:
+#     <<: *service
+#     build: ./backend/services/admin
+#     env_file: ./backend/services/admin/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 5006
+#       DB_NAME: Zomato_Clone
+#     depends_on:
+#       mongo:
+#         condition: service_healthy
+
+#   # ---------------------------------------------------------------- API gateway (x2)
+#   gateway1:
+#     <<: *service
+#     build: ./backend/gateway
+#     env_file: ./backend/gateway/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 8000
+#       INSTANCE_NAME: gateway1
+#     depends_on: [auth, restaurant, utils, realtime, rider, admin]
+
+#   gateway2:
+#     <<: *service
+#     build: ./backend/gateway
+#     env_file: ./backend/gateway/.env
+#     environment:
+#       <<: *service-env
+#       PORT: 8000
+#       INSTANCE_NAME: gateway2
+#     depends_on: [auth, restaurant, utils, realtime, rider, admin]
+
+#   # ---------------------------------------------------------------- nginx + frontend
+#   nginx:
+#     <<: *service
+#     build:
+#       context: ./frontend
+#       dockerfile: ../nginx/Dockerfile
+#       additional_contexts:
+#         nginxconf: ./nginx
+#       args:
+#         # Empty = same origin as the page (works from localhost, LAN IP / phone, any port)
+#         VITE_API_URL: ""
+#     ports:
+#       - "${HTTP_PORT:-80}:80"
+#     depends_on: [gateway1, gateway2]
+
+# networks:
+#   tomato:
+
+# volumes:
+#   mongo-data:
+#   rabbitmq-data:
+
+
 
 name: tomato
 
+# Common configuration for application containers
 x-service: &service
   restart: unless-stopped
-  networks: [tomato]
+  networks:
+    - tomato
 
+# Environment shared by backend services
 x-service-env: &service-env
-  # Override the localhost URLs from each service's .env with container names.
   MONGO_URI: mongodb://mongo:27017
+
   RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+
   AUTH_SERVICE: http://auth:5000
   RESTAURANT_SERVICE: http://restaurant:5001
   UTILS_SERVICE: http://utils:5002
   REALTIME_SERVICE: http://realtime:5004
   RIDER_SERVICE: http://rider:5005
   ADMIN_SERVICE: http://admin:5006
-  FRONTEND_URL: http://localhost:${HTTP_PORT:-80}
 
+  # Your actual Vercel frontend URL
+  FRONTEND_URL: ${FRONTEND_URL}
+
+# Services requiring MongoDB and RabbitMQ
 x-needs-db-and-queue: &needs-db-and-queue
   depends_on:
     mongo:
@@ -38,134 +206,228 @@ x-needs-db-and-queue: &needs-db-and-queue
       condition: service_healthy
 
 services:
-  # ---------------------------------------------------------------- infrastructure
+
+  # ---------------------------------
+  # DATABASE
+  # ---------------------------------
+
   mongo:
     <<: *service
     image: mongo:7
+
     volumes:
       - mongo-data:/data/db
+
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - db.adminCommand('ping').ok
       interval: 10s
       timeout: 5s
       retries: 10
 
+  # ---------------------------------
+  # MESSAGE BROKER
+  # ---------------------------------
+
   rabbitmq:
     <<: *service
     image: rabbitmq:3-management
+
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
-    ports:
-      - "15673:15672" # management UI (15672 is used by the standalone dev container)
+
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+
     healthcheck:
-      # check_port_connectivity (not "ping"): only healthy once port 5672 accepts
-      # connections, so restaurant/rider/utils don't connect too early and crash.
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      test:
+        - CMD
+        - rabbitmq-diagnostics
+        - -q
+        - check_port_connectivity
       interval: 5s
       timeout: 10s
       retries: 20
       start_period: 10s
 
-  # ---------------------------------------------------------------- microservices
+  # ---------------------------------
+  # AUTH SERVICE
+  # ---------------------------------
+
   auth:
     <<: *service
+
     build: ./backend/services/auth
     env_file: ./backend/services/auth/.env
+
     environment:
       <<: *service-env
       PORT: 5000
+
     depends_on:
       mongo:
         condition: service_healthy
 
+  # ---------------------------------
+  # RESTAURANT SERVICE
+  # ---------------------------------
+
   restaurant:
     <<: [*service, *needs-db-and-queue]
+
     build: ./backend/services/restaurant
     env_file: ./backend/services/restaurant/.env
+
     environment:
       <<: *service-env
       PORT: 5001
 
+  # ---------------------------------
+  # UTILS SERVICE
+  # ---------------------------------
+
   utils:
     <<: *service
+
     build: ./backend/services/utils
     env_file: ./backend/services/utils/.env
+
     environment:
       <<: *service-env
       PORT: 5002
+
     depends_on:
       rabbitmq:
         condition: service_healthy
 
+  # ---------------------------------
+  # REALTIME SERVICE
+  # ---------------------------------
+
   realtime:
     <<: *service
+
     build: ./backend/services/realtime
     env_file: ./backend/services/realtime/.env
+
     environment:
       <<: *service-env
       PORT: 5004
 
+  # ---------------------------------
+  # RIDER SERVICE
+  # ---------------------------------
+
   rider:
     <<: [*service, *needs-db-and-queue]
+
     build: ./backend/services/rider
     env_file: ./backend/services/rider/.env
+
     environment:
       <<: *service-env
       PORT: 5005
 
+  # ---------------------------------
+  # ADMIN SERVICE
+  # ---------------------------------
+
   admin:
     <<: *service
+
     build: ./backend/services/admin
     env_file: ./backend/services/admin/.env
+
     environment:
       <<: *service-env
       PORT: 5006
       DB_NAME: Zomato_Clone
+
     depends_on:
       mongo:
         condition: service_healthy
 
-  # ---------------------------------------------------------------- API gateway (x2)
+  # ---------------------------------
+  # API GATEWAY 1
+  # ---------------------------------
+
   gateway1:
     <<: *service
+
     build: ./backend/gateway
     env_file: ./backend/gateway/.env
+
     environment:
       <<: *service-env
       PORT: 8000
       INSTANCE_NAME: gateway1
-    depends_on: [auth, restaurant, utils, realtime, rider, admin]
+
+    depends_on:
+      - auth
+      - restaurant
+      - utils
+      - realtime
+      - rider
+      - admin
+
+  # ---------------------------------
+  # API GATEWAY 2
+  # ---------------------------------
 
   gateway2:
     <<: *service
+
     build: ./backend/gateway
     env_file: ./backend/gateway/.env
+
     environment:
       <<: *service-env
       PORT: 8000
       INSTANCE_NAME: gateway2
-    depends_on: [auth, restaurant, utils, realtime, rider, admin]
 
-  # ---------------------------------------------------------------- nginx + frontend
+    depends_on:
+      - auth
+      - restaurant
+      - utils
+      - realtime
+      - rider
+      - admin
+
+  # ---------------------------------
+  # NGINX - API REVERSE PROXY
+  # ---------------------------------
+
   nginx:
     <<: *service
-    build:
-      context: ./frontend
-      dockerfile: ../nginx/Dockerfile
-      additional_contexts:
-        nginxconf: ./nginx
-      args:
-        # Empty = same origin as the page (works from localhost, LAN IP / phone, any port)
-        VITE_API_URL: ""
+
+    image: nginx:alpine
+
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
     ports:
       - "${HTTP_PORT:-80}:80"
-    depends_on: [gateway1, gateway2]
+
+    depends_on:
+      - gateway1
+      - gateway2
+
+# ---------------------------------
+# NETWORK
+# ---------------------------------
 
 networks:
   tomato:
+    driver: bridge
+
+# ---------------------------------
+# PERSISTENT STORAGE
+# ---------------------------------
 
 volumes:
   mongo-data:
