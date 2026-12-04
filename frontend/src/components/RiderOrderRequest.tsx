@@ -1,23 +1,34 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { LuCheck, LuPackage } from "react-icons/lu";
 import { riderService } from "../main";
 import axios from "axios";
 import toast from "react-hot-toast";
+import { authHeaders } from "../lib/auth";
+import { apiError, shortId } from "../lib/format";
+import Button from "./ui/Button";
 
 interface Props {
   orderId: string;
   onAccepted: () => void;
 }
 
+const WINDOW = 10;
+
 const RiderOrderRequest = ({ orderId, onAccepted }: Props) => {
   const [accepting, setAccepting] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(10);
+  const [secondsLeft, setSecondsLeft] = useState(WINDOW);
+
+  // Keep the latest callback without restarting the countdown on every parent render.
+  const onAcceptedRef = useRef(onAccepted);
+  onAcceptedRef.current = onAccepted;
 
   useEffect(() => {
     const interval = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          onAccepted();
+          onAcceptedRef.current();
           return 0;
         }
         return prev - 1;
@@ -25,54 +36,76 @@ const RiderOrderRequest = ({ orderId, onAccepted }: Props) => {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [onAccepted]);
+  }, []);
 
   const acceptOrder = async () => {
     try {
-      await axios.post(
-        `${riderService}/api/rider/accept/${orderId}`,
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
-          },
-        }
-      );
+      setAccepting(true);
+      await axios.post(`${riderService}/api/rider/accept/${orderId}`, {}, authHeaders());
 
       toast.success("Order Accepted");
       onAccepted();
     } catch (error: any) {
-      toast.error(
-        error?.response?.data?.message ||
-          "Server not reachable. Please make sure the backend service is running."
-      );
+      toast.error(apiError(error));
       onAccepted();
     } finally {
       setAccepting(false);
     }
   };
+
+  const radius = 20;
+  const circumference = 2 * Math.PI * radius;
+
   return (
-    <div className="rounded-xl bg-white p-4 shadow-sm border border-green-300 space-y-3">
-      <p className="text-center text-xs font-semibold text-red-600">
-        Accept within {secondsLeft}
-      </p>
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 20, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, x: 60 }}
+      className="relative overflow-hidden rounded-3xl bg-white p-5 shadow-lift ring-2 ring-basil-200"
+    >
+      <div className="flex items-center gap-4">
+        <div className="relative h-14 w-14 shrink-0">
+          <svg viewBox="0 0 48 48" className="h-14 w-14 -rotate-90">
+            <circle cx="24" cy="24" r={radius} fill="none" stroke="var(--color-basil-100)" strokeWidth="4" />
+            <circle
+              cx="24"
+              cy="24"
+              r={radius}
+              fill="none"
+              stroke="var(--color-basil-500)"
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={circumference * (1 - secondsLeft / WINDOW)}
+              style={{ transition: "stroke-dashoffset 1s linear" }}
+            />
+          </svg>
+          <span className="absolute inset-0 grid place-items-center font-sans text-lg font-semibold text-ink-900">
+            {secondsLeft}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-basil-600">
+            <LuPackage className="h-3.5 w-3.5" /> New Delivery Request
+          </p>
+          <p className="mt-0.5 font-display text-lg font-semibold text-ink-900">Order {shortId(orderId)}</p>
+          <p className="text-xs text-ink-500">Accept within {secondsLeft}s</p>
+        </div>
+      </div>
 
-      <p className="text-center text-xs font-semibold text-green-600">
-        New Delivery Request
-      </p>
-
-      <p className="text-xs text-gray-600">
-        Order ID: <b>{orderId.slice(-6)}</b>
-      </p>
-
-      <button
-        disabled={accepting}
+      <Button
+        variant="success"
+        size="lg"
+        block
+        className="mt-4"
+        loading={accepting}
         onClick={acceptOrder}
-        className="w-full rounded-lg bg-green-600 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+        icon={!accepting && <LuCheck className="h-5 w-5" />}
       >
         {accepting ? "Accepting..." : "Accept order"}
-      </button>
-    </div>
+      </Button>
+    </motion.div>
   );
 };
 

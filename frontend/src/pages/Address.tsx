@@ -1,38 +1,39 @@
-import {
-  MapContainer,
-  TileLayer,
-  Marker,
-  useMapEvents,
-  useMap,
-} from "react-leaflet";
+import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from "react-leaflet";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
-import { restaurantService } from "../main";
 import L from "leaflet";
-import { LuLocateFixed } from "react-icons/lu";
-import { BiLoader, BiPlus, BiTrash } from "react-icons/bi";
-// 🔧 Fix leaflet marker icon issue
+import { motion, AnimatePresence } from "motion/react";
+import { LuLocateFixed, LuMapPin, LuMapPinned, LuPhone, LuPlus, LuTrash2 } from "react-icons/lu";
+import { restaurantService } from "../main";
+import { useAppData } from "../context/AppContext";
+import { authHeaders } from "../lib/auth";
+import { fadeUp, stagger } from "../lib/motion";
+import { Page, PageHeader } from "../components/layout/Page";
+import Card from "../components/ui/Card";
+import Button from "../components/ui/Button";
+import { Field, Input } from "../components/ui/Field";
+import ConfirmDialog from "../components/ui/ConfirmDialog";
+import { ListRowSkeleton } from "../components/ui/Skeleton";
+
+// Fix leaflet marker icon issue
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
-  iconRetinaUrl:
-    "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
 
   iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
 
   shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
 });
+
 interface Address {
   _id: string;
   formattedAddress: string;
   mobile: number;
 }
-// 📍 Click-to-select location
-const LocationPicker = ({
-  setLocation,
-}: {
-  setLocation: (lat: number, lng: number) => void;
-}) => {
+
+// Click-to-select location
+const LocationPicker = ({ setLocation }: { setLocation: (lat: number, lng: number) => void }) => {
   useMapEvents({
     click(e) {
       setLocation(e.latlng.lat, e.latlng.lng);
@@ -40,12 +41,9 @@ const LocationPicker = ({
   });
   return null;
 };
-// 🎯 Locate me button
-const LocateMeButton = ({
-  onLocate,
-}: {
-  onLocate: (lat: number, lng: number) => void;
-}) => {
+
+// Locate me button
+const LocateMeButton = ({ onLocate }: { onLocate: (lat: number, lng: number) => void }) => {
   const map = useMap();
   const locateUser = () => {
     if (!navigator.geolocation) {
@@ -63,36 +61,55 @@ const LocateMeButton = ({
   };
   return (
     <button
+      type="button"
       onClick={locateUser}
-      className="absolute right-3 top-3 z-1000 flex items-center gap-2
-rounded-lg bg-white px-3 py-2 text-sm shadow hover:bg-gray-100"
+      className="absolute right-3 top-3 z-1000 flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-ink-800 shadow-float transition-colors hover:bg-cream-100"
     >
-      <LuLocateFixed size={16} />
+      <LuLocateFixed className="h-4 w-4 text-brand-500" />
       Use current location
     </button>
   );
 };
+
+/** Re-centres the map once the user's location becomes known. */
+const RecenterOnce = ({ center }: { center: [number, number] | null }) => {
+  const map = useMap();
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (center && !done) {
+      map.setView(center, 15);
+      setDone(true);
+    }
+  }, [center, done, map]);
+  return null;
+};
+
 const AddAddressPage = () => {
+  const { location } = useAppData();
   const [addresses, setAddresses] = useState<Address[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // 📋 Form state
+  const [pendingDelete, setPendingDelete] = useState<Address | null>(null);
+  // Form state
   const [mobile, setMobile] = useState("");
   const [formattedAddress, setFormattedAddress] = useState("");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
-  // 🌍 Reverse geocoding
+  const [resolving, setResolving] = useState(false);
+
+  // Reverse geocoding
   const fetchFormattedAddress = async (lat: number, lng: number) => {
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`
-      );
+      setResolving(true);
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
       const data = await res.json();
       setFormattedAddress(data.display_name || "");
     } catch {
       toast.error("Failed to fetch address");
+    } finally {
+      setResolving(false);
     }
   };
   const setLocation = (lat: number, lng: number) => {
@@ -100,14 +117,10 @@ const AddAddressPage = () => {
     setLongitude(lng);
     fetchFormattedAddress(lat, lng);
   };
-  // 📡 Fetch addresses
+  // Fetch addresses
   const fetchAddresses = async () => {
     try {
-      const { data } = await axios.get(`${restaurantService}/api/address/all`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("token")}`,
-        },
-      });
+      const { data } = await axios.get(`${restaurantService}/api/address/all`, authHeaders());
       setAddresses(data || []);
     } catch {
       toast.error("Failed to load addresses");
@@ -118,14 +131,9 @@ const AddAddressPage = () => {
   useEffect(() => {
     fetchAddresses();
   }, []);
-  // ➕ Add address
+  // Add address
   const addAddress = async () => {
-    if (
-      !mobile ||
-      !formattedAddress ||
-      latitude === null ||
-      longitude === null
-    ) {
+    if (!mobile || !formattedAddress || latitude === null || longitude === null) {
       toast.error("Please select location on map");
       return;
     }
@@ -139,11 +147,7 @@ const AddAddressPage = () => {
           latitude,
           longitude,
         },
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
-          },
-        }
+        authHeaders()
       );
       toast.success("Address added");
       setMobile("");
@@ -158,119 +162,145 @@ const AddAddressPage = () => {
       setAdding(false);
     }
   };
-  // 🗑 Delete address
+  // Delete address
   const deleteAddress = async (id: string) => {
-    if (!window.confirm("Delete this address?")) return;
     try {
       setDeletingId(id);
-      await axios.delete(`${restaurantService}/api/address/${id}`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("token")}`,
-        },
-      });
+      await axios.delete(`${restaurantService}/api/address/${id}`, authHeaders());
       toast.success("Address deleted");
       fetchAddresses();
     } catch {
       toast.error("Failed to delete address");
     } finally {
       setDeletingId(null);
+      setPendingDelete(null);
     }
   };
+
+  const userCenter: [number, number] | null = location ? [location.latitude, location.longitude] : null;
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-6 space-y-6">
-      <h1 className="text-2xl font-bold">Select Delivery Address</h1>
-      {/* 🗺 Map */}
-      <div
-        className="relative h-100 w-full overflow-hidden rounded-lg
-border"
-      >
-        <MapContainer
-          center={[latitude || 28.6139, longitude || 77.209]}
-          zoom={13}
-          className="h-full w-full"
-          style={{ height: "100%", width: "100%" }}
-        >
-          <TileLayer
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a
-href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          />
-          <LocationPicker setLocation={setLocation} />
-          <LocateMeButton onLocate={setLocation} />
-          {latitude && longitude && <Marker position={[latitude, longitude]} />}
-        </MapContainer>
-      </div>
-      {/* 📍 Selected address */}
-      {formattedAddress && (
-        <div className="rounded-lg border bg-green-50 p-3 text-sm">
-          📍 {formattedAddress}
-        </div>
-      )}
-      {/* 📱 Mobile */}
-      <input
-        type="number"
-        placeholder="Mobile number"
-        value={mobile}
-        onChange={(e) => setMobile(e.target.value)}
-        className="w-full rounded-lg border px-4 py-2"
+    <Page width="lg">
+      <PageHeader
+        back
+        eyebrow="Delivery"
+        title="Select Delivery Address"
+        description="Tap the map to drop a pin, or use your current location."
       />
-      {/* ➕ Save */}
-      <button
-        disabled={adding}
-        onClick={addAddress}
-        className="flex items-center justify-center gap-2 rounded-lg
 
-bg-[#E23744] px-4 py-3 text-white hover:bg-[#d32f3a] disabled:opacity-
-50"
-      >
-        {adding ? <BiLoader className="animate-spin" /> : <BiPlus />}
-        Save Address
-      </button>
-
-      {/* 📋 Saved Addresses */}
-      <div className="space-y-3">
-        <h2 className="text-lg font-semibold">Saved Addresses</h2>
-        {loading ? (
-          <p className="text-sm text-gray-500">Loading...</p>
-        ) : addresses.length === 0 ? (
-          <p className="text-sm text-gray-500">No addresses saved</p>
-        ) : (
-          addresses.map((addr) => (
-            <div
-              key={addr._id}
-              className="flex items-center justify-between rounded-lg
-border bg-white p-3"
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr] lg:items-start">
+        <div className="space-y-4">
+          <div className="relative h-80 w-full overflow-hidden rounded-4xl shadow-card ring-1 ring-line sm:h-105">
+            <MapContainer
+              center={[latitude || userCenter?.[0] || 28.6139, longitude || userCenter?.[1] || 77.209]}
+              zoom={13}
+              className="h-full w-full"
+              style={{ height: "100%", width: "100%" }}
             >
-              <div>
-                <p
-                  className="text-sm font-
-medium"
-                >
-                  {addr.formattedAddress}
-                </p>
+              <TileLayer
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              />
+              <LocationPicker setLocation={setLocation} />
+              <LocateMeButton onLocate={setLocation} />
+              <RecenterOnce center={latitude ? null : userCenter} />
+              {latitude && longitude && <Marker position={[latitude, longitude]} />}
+            </MapContainer>
+          </div>
 
-                <p className="text-xs text-gray-500">
-                  📞
-                  {addr.mobile}
-                </p>
-              </div>
-              <button
-                onClick={() => deleteAddress(addr._id)}
-                disabled={deletingId === addr._id}
-                className="rounded-lg p-2 text-red-500 hover:bg-red-50
-disabled:opacity-50"
-              >
-                {deletingId === addr._id ? (
-                  <BiLoader size={16} className="animate-spin" />
-                ) : (
-                  <BiTrash size={16} />
-                )}
-              </button>
+          <Card title="New address" icon={<LuMapPinned className="h-4 w-4" />}>
+            <AnimatePresence mode="wait">
+              {formattedAddress || resolving ? (
+                <motion.div
+                  key="addr"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="mb-4 flex gap-3 rounded-2xl bg-basil-50 p-3.5 text-sm text-basil-700 ring-1 ring-basil-100"
+                >
+                  <LuMapPin className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{resolving ? "Finding address…" : formattedAddress}</span>
+                </motion.div>
+              ) : (
+                <motion.p key="hint" className="mb-4 rounded-2xl bg-cream-100 p-3.5 text-sm text-ink-500">
+                  No location selected yet. Tap anywhere on the map.
+                </motion.p>
+              )}
+            </AnimatePresence>
+            <div className="space-y-4">
+              <Field label="Mobile number" htmlFor="mobile">
+                <Input
+                  id="mobile"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Mobile number"
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  leading={<LuPhone className="h-4 w-4" />}
+                />
+              </Field>
+              <Button block size="lg" loading={adding} onClick={addAddress} icon={<LuPlus className="h-4 w-4" />}>
+                Save Address
+              </Button>
             </div>
-          ))
-        )}
+          </Card>
+        </div>
+
+        <section>
+          <h2 className="mb-3 font-display text-lg font-semibold text-ink-900">Saved Addresses</h2>
+          {loading ? (
+            <div className="space-y-3">
+              <ListRowSkeleton />
+              <ListRowSkeleton />
+            </div>
+          ) : addresses.length === 0 ? (
+            <p className="rounded-3xl bg-white p-6 text-center text-sm text-ink-500 ring-1 ring-line">
+              No addresses saved
+            </p>
+          ) : (
+            <motion.ul variants={stagger(0.05)} initial="hidden" animate="show" className="space-y-3">
+              {addresses.map((addr) => (
+                <motion.li
+                  variants={fadeUp}
+                  key={addr._id}
+                  className="flex items-start gap-3 rounded-3xl bg-white p-4 shadow-card ring-1 ring-line"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600">
+                    <LuMapPin className="h-4.5 w-4.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-sm font-semibold text-ink-900">{addr.formattedAddress}</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-500">
+                      <LuPhone className="h-3 w-3" /> {addr.mobile}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDelete(addr)}
+                    disabled={deletingId === addr._id}
+                    aria-label="Delete address"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                  >
+                    <LuTrash2 className="h-4 w-4" />
+                  </button>
+                </motion.li>
+              ))}
+            </motion.ul>
+          )}
+        </section>
       </div>
-    </div>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="Delete this address?"
+        description={pendingDelete?.formattedAddress}
+        confirmLabel="Delete"
+        icon={<LuTrash2 />}
+        loading={!!deletingId}
+        onConfirm={() => pendingDelete && deleteAddress(pendingDelete._id)}
+        onClose={() => !deletingId && setPendingDelete(null)}
+      />
+    </Page>
   );
 };
 

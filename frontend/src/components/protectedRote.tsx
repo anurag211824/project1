@@ -9,7 +9,14 @@ const ProtectedRoute = () => {
   if (loading) return null;
 
   if (!isAuth) {
-    return <Navigate to={"/login"} replace />;
+    // Remember where the guest was headed so login can bring them back.
+    return (
+      <Navigate
+        to={"/login"}
+        replace
+        state={{ from: location.pathname + location.search }}
+      />
+    );
   }
 
   if (user?.role === null && location.pathname !== "/select-role") {

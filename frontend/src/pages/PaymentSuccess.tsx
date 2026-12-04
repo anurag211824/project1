@@ -1,8 +1,9 @@
 import { useNavigate, useParams } from "react-router-dom";
 import { useAppData } from "../context/AppContext";
 import { useEffect } from "react";
-import { BiCheckCircle } from "react-icons/bi";
-import { BsArrowRight } from "react-icons/bs";
+import { LuArrowRight, LuReceiptText } from "react-icons/lu";
+import SuccessCard from "../components/order/SuccessCard";
+import Button from "../components/ui/Button";
 
 const PaymentSuccess = () => {
   const { paymentId } = useParams<{ paymentId: string }>();
@@ -13,43 +14,27 @@ const PaymentSuccess = () => {
   useEffect(() => {
     fetchCart();
   }, []);
+
   return (
-    <div
-      className="flex min-h-[70vh] items-center justify-center
-   px-4"
+    <SuccessCard
+      title="Payment successful"
+      description="Your order has been placed. The kitchen will confirm it in a moment 🎉"
     >
-      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-sm text-center space-y-4">
-        <BiCheckCircle size={64} className="mx-auto text-green-500" />
-
-        <h1 className="text-2xl font-bold text-gray-800">Payment Successful</h1>
-
-        <p className="text-sm text-gray-500">
-          Your order has been placed successfully 🎉
-        </p>
-
-        {paymentId && (
-          <div className="rounded-lg bg-gray-50">
-            <span className="text-gray-500">PaymentID: </span>
-            <p className="font-mono break-all text-gray-500">{paymentId}</p>
-          </div>
-        )}
-
-        <div className="space-y-2 pt-2">
-          <button
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#e23744] py-3 text-sm font-semibold text-white"
-            onClick={() => navigate("/")}
-          >
-            Order More <BsArrowRight size={16} />
-          </button>
-          <button
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#e23744] py-3 text-sm font-semibold text-white"
-            onClick={() => navigate("/orders")}
-          >
-            Your orders <BsArrowRight size={16} />
-          </button>
+      {paymentId && (
+        <div className="mb-6 rounded-2xl bg-cream-100 p-3 text-left">
+          <p className="text-xs font-semibold text-ink-400">Payment ID</p>
+          <p className="break-all font-mono text-sm text-ink-700">{paymentId}</p>
         </div>
+      )}
+      <div className="grid gap-3">
+        <Button size="lg" onClick={() => navigate("/orders")} icon={<LuReceiptText className="h-4 w-4" />}>
+          Track your order
+        </Button>
+        <Button size="lg" variant="secondary" onClick={() => navigate("/")}>
+          Order more <LuArrowRight className="h-4 w-4" />
+        </Button>
       </div>
-    </div>
+    </SuccessCard>
   );
 };
 

@@ -47,6 +47,8 @@ export interface IRestaurant {
   };
   isOpen: boolean;
   createdAt: Date;
+  /** Present on results from /api/restaurant/all ($geoNear). */
+  distanceKm?: number;
 }
 
 export interface IMenuItem {

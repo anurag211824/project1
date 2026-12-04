@@ -135,7 +135,22 @@ export const AppProvider = ({ children }: AppProviderProps) => {
     >
       {children}
 
-      <Toaster />
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          duration: 3000,
+          style: {
+            borderRadius: "999px",
+            background: "#1e161c",
+            color: "#fff",
+            fontSize: "14px",
+            fontWeight: 600,
+            padding: "10px 16px",
+          },
+          success: { iconTheme: { primary: "#1f9d63", secondary: "#fff" } },
+          error: { iconTheme: { primary: "#f2602d", secondary: "#fff" } },
+        }}
+      />
     </AppContext.Provider>
   );
 };

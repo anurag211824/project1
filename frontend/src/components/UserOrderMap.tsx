@@ -13,30 +13,24 @@ declare module "leaflet" {
 
 const riderIcon = new L.DivIcon({
   html: "🛵",
-  iconSize: [30, 30],
-  className: "",
+  iconSize: [40, 40],
+  className: "map-pin map-pin--rider",
 });
 
 const deliveryIcon = new L.DivIcon({
-  html: "📦",
-  iconSize: [30, 30],
-  className: "",
+  html: "🏠",
+  iconSize: [40, 40],
+  className: "map-pin map-pin--home",
 });
 
-const Routing = ({
-  from,
-  to,
-}: {
-  from: [number, number];
-  to: [number, number];
-}) => {
+const Routing = ({ from, to }: { from: [number, number]; to: [number, number] }) => {
   const map = useMap();
 
   useEffect(() => {
     const control = L.Routing.control({
       waypoints: [L.latLng(from), L.latLng(to)],
       lineOptions: {
-        styles: [{ color: "#E23744", weight: 5 }],
+        styles: [{ color: "#f2602d", weight: 5 }],
       },
       addWaypoints: false,
       draggableWaypoints: false,
@@ -62,25 +56,16 @@ interface props {
 
 const UserOrderMap = ({ riderLocation, deliveryLocation }: props) => {
   return (
-    <div className="rounded-xl bg-white shadow-sm p-3">
-      <MapContainer
-        center={riderLocation}
-        zoom={14}
-        className="h-87.5 w-full rounded-lg"
-      >
-        <TileLayer
-          attribution="&copy; OpenStreetMap"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-        <Marker position={riderLocation} icon={riderIcon}>
-          <Popup>Rider</Popup>
-        </Marker>
-        <Marker position={deliveryLocation} icon={deliveryIcon}>
-          <Popup>Delivery Location</Popup>
-        </Marker>
-        <Routing from={riderLocation} to={deliveryLocation} />
-      </MapContainer>
-    </div>
+    <MapContainer center={riderLocation} zoom={14} className="h-80 w-full rounded-[1.5rem] sm:h-96">
+      <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+      <Marker position={riderLocation} icon={riderIcon}>
+        <Popup>Rider</Popup>
+      </Marker>
+      <Marker position={deliveryLocation} icon={deliveryIcon}>
+        <Popup>Delivery Location</Popup>
+      </Marker>
+      <Routing from={riderLocation} to={deliveryLocation} />
+    </MapContainer>
   );
 };
 

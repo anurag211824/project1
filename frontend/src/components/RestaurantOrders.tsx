@@ -3,22 +3,27 @@ import type { IOrder } from "../types";
 import { useSocket } from "../context/SocketContext";
 import audio from "../assets/quack.mp3";
 import axios from "axios";
+import { motion } from "motion/react";
+import { LuChefHat, LuHistory } from "react-icons/lu";
 import { restaurantService } from "../main";
 import OrderCard from "./OrderCard";
+import SoundBanner from "./SoundBanner";
+import Skeleton from "./ui/Skeleton";
+import { authHeaders } from "../lib/auth";
+import { isActiveStatus } from "../lib/format";
+import { stagger } from "../lib/motion";
 
-const ACTIVE_STATUSES = [
-  "placed",
-  "accepted",
-  "preparing",
-  "ready_for_rider",
-  "rider_assigned",
-  "picked_up",
-];
+interface RestaurantOrdersProps {
+  restaurantId: string;
+  /** Lets the dashboard reuse the fetched orders for stats and sales. */
+  onOrdersChange?: (orders: IOrder[]) => void;
+}
 
-const RestaurantOrders = ({ restaurantId }: { restaurantId: string }) => {
+const RestaurantOrders = ({ restaurantId, onOrdersChange }: RestaurantOrdersProps) => {
   const [orders, setOrders] = useState<IOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   const { socket } = useSocket();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -46,16 +51,10 @@ const RestaurantOrders = ({ restaurantId }: { restaurantId: string }) => {
 
   const fetchOrders = async () => {
     try {
-      const { data } = await axios.get(
-        `${restaurantService}/api/order/restaurant/${restaurantId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
-          },
-        }
-      );
+      const { data } = await axios.get(`${restaurantService}/api/order/restaurant/${restaurantId}`, authHeaders());
 
       setOrders(data.orders || []);
+      onOrdersChange?.(data.orders || []);
     } catch (error) {
       console.log(error);
     } finally {
@@ -105,74 +104,86 @@ const RestaurantOrders = ({ restaurantId }: { restaurantId: string }) => {
   }, [socket]);
 
   if (loading) {
-    return <p className="text-gray-500">Loading Orders</p>;
+    return (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Skeleton className="h-56" />
+        <Skeleton className="h-56" />
+      </div>
+    );
   }
 
-  const activeOrders = orders.filter((o) => ACTIVE_STATUSES.includes(o.status));
-  const completedOrders = orders.filter(
-    (o) => !ACTIVE_STATUSES.includes(o.status)
-  );
+  const activeOrders = orders.filter((o) => isActiveStatus(o.status));
+  const completedOrders = orders.filter((o) => !isActiveStatus(o.status));
+
   return (
     <div className="space-y-6">
-      {!audioUnlocked && (
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">🔔</span>
-            <div>
-              <p className="font-medium text-blue-900">
-                Enable Sound Notification
-              </p>
-              <p className="text-sm text-blue-700">
-                Get Notified when new orders arrive
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={unlockAudio}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition"
-          >
-            Enable sound
-          </button>
-        </div>
-      )}
+      {!audioUnlocked && <SoundBanner onEnable={unlockAudio} />}
 
       {/* Active orders */}
-      <div className="space-y-3">
-        <h3 className="text-lg font-semibold">Active Orders</h3>
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink-900">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-70" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand-500" />
+            </span>
+            Active Orders
+          </h3>
+          <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-ink-700 ring-1 ring-line">
+            {activeOrders.length}
+          </span>
+        </div>
 
         {activeOrders.length === 0 ? (
-          <p className="text-sm text-gray-500">No Acitve orders</p>
+          <div className="flex items-center gap-4 rounded-3xl border-2 border-dashed border-ink-200 p-6 text-sm text-ink-500">
+            <LuChefHat className="h-8 w-8 shrink-0 text-ink-300" />
+            No active orders right now. New orders appear here instantly.
+          </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <motion.div
+            variants={stagger(0.05)}
+            initial="hidden"
+            animate="show"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2"
+          >
             {activeOrders.map((order) => (
-              <OrderCard
-                key={order._id}
-                order={order}
-                onStatusUpdate={fetchOrders}
-              />
+              <OrderCard key={order._id} order={order} onStatusUpdate={fetchOrders} />
             ))}
-          </div>
+          </motion.div>
         )}
-      </div>
+      </section>
 
-      <div className="space-y-3">
-        <h3 className="text-lg font-semibold">Completed Orders</h3>
+      <section>
+        <button
+          type="button"
+          onClick={() => setShowHistory((s) => !s)}
+          aria-expanded={showHistory}
+          className="mb-3 flex w-full items-center justify-between rounded-2xl bg-white px-4 py-3 text-left ring-1 ring-line transition-colors hover:bg-cream-50"
+        >
+          <span className="flex items-center gap-2 font-semibold text-ink-800">
+            <LuHistory className="h-4 w-4 text-ink-400" /> Completed Orders
+          </span>
+          <span className="text-sm text-ink-500">
+            {completedOrders.length} · {showHistory ? "Hide" : "Show"}
+          </span>
+        </button>
 
-        {completedOrders.length === 0 ? (
-          <p className="text-sm text-gray-500">No completed orders</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {completedOrders.map((order) => (
-              <OrderCard
-                key={order._id}
-                order={order}
-                onStatusUpdate={fetchOrders}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+        {showHistory &&
+          (completedOrders.length === 0 ? (
+            <p className="text-sm text-ink-500">No completed orders</p>
+          ) : (
+            <motion.div
+              variants={stagger(0.04)}
+              initial="hidden"
+              animate="show"
+              className="grid grid-cols-1 gap-4 md:grid-cols-2"
+            >
+              {completedOrders.map((order) => (
+                <OrderCard key={order._id} order={order} onStatusUpdate={fetchOrders} />
+              ))}
+            </motion.div>
+          ))}
+      </section>
     </div>
   );
 };

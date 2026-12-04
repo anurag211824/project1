@@ -16,34 +16,28 @@ declare module "leaflet" {
 
 const riderIcon = new L.DivIcon({
   html: "🛵",
-  iconSize: [30, 30],
-  className: "",
+  iconSize: [40, 40],
+  className: "map-pin map-pin--rider",
 });
 
 const deliveryIcon = new L.DivIcon({
-  html: "📦",
-  iconSize: [30, 30],
-  className: "",
+  html: "🏠",
+  iconSize: [40, 40],
+  className: "map-pin map-pin--home",
 });
 
 interface Props {
   order: IOrder;
 }
 
-const Routing = ({
-  from,
-  to,
-}: {
-  from: [number, number];
-  to: [number, number];
-}) => {
+const Routing = ({ from, to }: { from: [number, number]; to: [number, number] }) => {
   const map = useMap();
 
   useEffect(() => {
     const control = L.Routing.control({
       waypoints: [L.latLng(from), L.latLng(to)],
       lineOptions: {
-        styles: [{ color: "#E23744", weight: 5 }],
+        styles: [{ color: "#f2602d", weight: 5 }],
       },
       addWaypoints: false,
       draggableWaypoints: false,
@@ -63,23 +57,14 @@ const Routing = ({
 };
 
 const RiderOrderMap = ({ order }: Props) => {
-  const [riderLocation, setRiderLocation] = useState<[number, number] | null>(
-    null
-  );
+  const [riderLocation, setRiderLocation] = useState<[number, number] | null>(null);
 
-  if (
-    order.deliveryAddress.latitude == null ||
-    order.deliveryAddress.longitude == null
-  ) {
-    return null;
-  }
+  const hasDropLocation = order.deliveryAddress.latitude != null && order.deliveryAddress.longitude != null;
 
-  const deliveryLocation: [number, number] = [
-    order.deliveryAddress.latitude,
-    order.deliveryAddress.longitude,
-  ];
-
+  // Hooks must run on every render, so the early return lives below this effect.
   useEffect(() => {
+    if (!hasDropLocation) return;
+
     const fetchLocation = () => {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -115,20 +100,26 @@ const RiderOrderMap = ({ order }: Props) => {
     const interval = setInterval(fetchLocation, 10000);
 
     return () => clearInterval(interval);
-  }, [order.userId]);
+  }, [order.userId, hasDropLocation]);
 
-  if (!riderLocation) return null;
+  if (!hasDropLocation) {
+    return null;
+  }
+
+  const deliveryLocation: [number, number] = [order.deliveryAddress.latitude, order.deliveryAddress.longitude];
+
+  if (!riderLocation) {
+    return (
+      <div className="grid h-60 place-items-center rounded-4xl bg-white text-sm text-ink-500 shadow-card ring-1 ring-line">
+        Getting your location…
+      </div>
+    );
+  }
+
   return (
-    <div className="rounded-xl bg-white shadow-sm p-3">
-      <MapContainer
-        center={riderLocation}
-        zoom={14}
-        className="h-87.5 w-full rounded-lg"
-      >
-        <TileLayer
-          attribution="&copy; OpenStreetMap"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+    <div className="overflow-hidden rounded-4xl bg-white p-2 shadow-card ring-1 ring-line">
+      <MapContainer center={riderLocation} zoom={14} className="h-80 w-full rounded-[1.5rem] sm:h-96">
+        <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <Marker position={riderLocation} icon={riderIcon}>
           <Popup>You (Rider)</Popup>
         </Marker>
