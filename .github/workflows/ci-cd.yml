@@ -113,13 +113,35 @@ jobs:
             exit 1
           fi
           install -m 700 -d ~/.ssh
-          # Tolerate copy-paste damage: Windows line endings and leading/trailing spaces.
-          printf '%s\n' "$SSH_KEY" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' > ~/.ssh/deploy_key
+          # The secret may be the key file as text, or the file as one base64 line (immune to
+          # copy-paste damage; DEPLOYMENT.md 12.4). Windows line endings and stray spaces are removed.
+          key=$(printf '%s\n' "$SSH_KEY" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+          format="key text"
+          if [[ "$key" != *BEGIN* ]]; then
+            format="base64 line"
+            key=$(printf '%s' "$key" | tr -d ' \n' | base64 -d 2>/dev/null | tr -d '\r') || true
+          fi
+          printf '%s\n' "$key" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
-            echo "::error::The EC2_SSH_KEY secret isn't a valid private key. Paste the whole output of 'cat ~/gh_deploy' (about 7 lines, from -----BEGIN OPENSSH PRIVATE KEY----- to -----END OPENSSH PRIVATE KEY-----), not the .pub file (DEPLOYMENT.md 12.2 step 4)."
+            # Facts about the secret that don't reveal it, to see what went wrong when pasting.
+            first=$(sed -n '1p' ~/.ssh/deploy_key); last=$(sed -n '$p' ~/.ssh/deploy_key)
+            body=$(sed '1d;$d' ~/.ssh/deploy_key | tr -d '\n')
+            yn() { if [ "$1" = "$2" ]; then echo yes; else echo NO; fi; }
+            pub=no; if [[ "$SSH_KEY" == *ssh-ed25519* || "$SSH_KEY" == *ssh-rsa* ]]; then pub=YES; fi
+            echo "What the EC2_SSH_KEY secret contains (the key itself is not printed):"
+            echo "  ${#SSH_KEY} characters on $(printf '%s\n' "$SSH_KEY" | wc -l) lines, read as: $format"
+            if [ "$format" = "base64 line" ]; then
+              echo "  base64 line: $(printf '%s' "$SSH_KEY" | tr -d ' \r\n' | wc -c) characters (a deploy key from 12.2 gives 548)"
+            fi
+            echo "  starts with the BEGIN line: $(yn "$first" "-----BEGIN OPENSSH PRIVATE KEY-----")"
+            echo "  ends with the END line:     $(yn "$last" "-----END OPENSSH PRIVATE KEY-----")"
+            echo "  key body: ${#body} characters (a deploy key from 12.2 has 336; it must be a multiple of 4)"
+            echo "  is the public key (.pub) by mistake: $pub"
+            echo "::error::The EC2_SSH_KEY secret isn't a valid private key (see the facts above). Re-save it as one base64 line, which can't be damaged by copying (DEPLOYMENT.md 12.4)."
             exit 1
           fi
+          echo "Using key $(ssh-keygen -lf ~/.ssh/deploy_key | awk '{print $2}')"
           # ssh-keyscan fails silently with exit code 1 when port 22 can't be reached.
           if ! ssh-keyscan -T 15 -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null; then
             echo "::error::Can't reach $EC2_HOST on port 22. Make sure the EC2 security group's SSH rule allows Anywhere-IPv4 (0.0.0.0/0) (DEPLOYMENT.md 12.3) and that the EC2_HOST variable is right."

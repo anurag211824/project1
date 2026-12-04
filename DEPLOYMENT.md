@@ -403,6 +403,16 @@ ssh -i ~/gh_deploy -o StrictHostKeyChecking=accept-new ubuntu@localhost
 cat ~/gh_deploy
 ```
 
+> **Copying from a terminal can silently drop a character** (often the final `=`), and the deploy then fails with `error in libcrypto`. The safest copy is as **one base64 line**, which the workflow also accepts. Run it from your PC (PowerShell, in the folder with `tomato-key.pem`), paste into the secret straight away, then delete the copy:
+>
+> ```powershell
+> scp -i tomato-key.pem ubuntu@<ELASTIC_IP>:~/gh_deploy .
+> [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\gh_deploy")) | Set-Clipboard
+> Remove-Item .\gh_deploy
+> ```
+>
+> The clipboard then holds a single line of 548 characters. Never paste the key anywhere except the GitHub secret.
+
 After you've saved it in GitHub (12.4), delete both files from the server; only GitHub needs the private key:
 
 ```bash
@@ -429,7 +439,7 @@ GitHub → your repo → **Settings → Secrets and variables → Actions**:
 
 | Tab | Name | Value |
 |---|---|---|
-| **Secrets** → *New repository secret* | `EC2_SSH_KEY` | The private key from 12.2 step 4, all of it, including the `BEGIN`/`END` lines |
+| **Secrets** → *New repository secret* | `EC2_SSH_KEY` | The private key from 12.2 step 4: either all of it including the `BEGIN`/`END` lines, or the one base64 line from the note under 12.2 |
 | **Variables** → *New repository variable* | `EC2_HOST` | Your Elastic IP, or the API domain. **Setting this switches the deploy job on** |
 | Variables (optional) | `EC2_USER` | Only if not `ubuntu` |
 
@@ -520,7 +530,8 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 | `ssh: connect … timed out` | Your home IP changed. Edit the security group's SSH rule → *My IP* (or *Anywhere* with CI/CD, section 12.3) |
 | CI/CD: **Deploy backend to EC2** is skipped | `EC2_HOST` variable not set (12.4), the push wasn't to `main`, or only frontend/docs changed (the log says *Skipping EC2*) |
 | CI/CD: `ssh: connect to host … port 22: Connection timed out` | The security group still allows SSH only from your IP (12.3) |
-| CI/CD: `Permission denied (publickey)` | `EC2_SSH_KEY` isn't the complete private key (it must include the `BEGIN`/`END` lines), or the `authorized_keys` line from 12.2 is missing |
+| CI/CD: `isn't a valid private key` / `error in libcrypto` | Characters were lost when copying the key. The log lists what the secret contains; re-save it as one base64 line (note under 12.2) |
+| CI/CD: `Permission denied (publickey)` | The key is valid but the server doesn't accept it: the `authorized_keys` line from 12.2 is missing, or the secret holds an older key. Compare the `Using key SHA256:...` line in the log with `ssh-keygen -lf ~/gh_deploy.pub` on the server |
 | CI/CD: `$'\r': command not found` in the deploy log | `deploy.sh` was committed with Windows line endings. With [.gitattributes](.gitattributes) in place, run `git add --renormalize .`, commit and push |
 | CI/CD: `could not read Username` during `git fetch` on the server | The repo is private. Give the server read access (a GitHub *deploy key* on the server's clone) |
 | CI/CD: `!! Health check failed` | The new code doesn't start. The log shows `docker compose ps` and recent nginx/gateway logs. Fix it, or roll back (12.8) |
