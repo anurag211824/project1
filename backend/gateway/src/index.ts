@@ -60,7 +60,7 @@ app.use((req, res, next) => {
 
 // ---------- Health ----------
 app.get("/health", cors, (_req, res) => {
-  res.json({ status: "ok", instance: INSTANCE, services: SERVICES,name:"My name is Anurag" });
+  res.json({ status: "ok", instance: INSTANCE, services: SERVICES,name:"My name is Anurag Kumar" });
 });
 
 // ---------- Block internal-only endpoints ----------
