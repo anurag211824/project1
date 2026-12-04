@@ -108,11 +108,31 @@ jobs:
           EC2_HOST: ${{ vars.EC2_HOST }}
           EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
         run: |
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::The EC2_SSH_KEY secret is missing or empty (DEPLOYMENT.md 12.4)."
+            exit 1
+          fi
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          # Tolerate copy-paste damage: Windows line endings and leading/trailing spaces.
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            echo "::error::The EC2_SSH_KEY secret isn't a valid private key. Paste the whole output of 'cat ~/gh_deploy' (about 7 lines, from -----BEGIN OPENSSH PRIVATE KEY----- to -----END OPENSSH PRIVATE KEY-----), not the .pub file (DEPLOYMENT.md 12.2 step 4)."
+            exit 1
+          fi
+          # ssh-keyscan fails silently with exit code 1 when port 22 can't be reached.
+          if ! ssh-keyscan -T 15 -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null; then
+            echo "::error::Can't reach $EC2_HOST on port 22. Make sure the EC2 security group's SSH rule allows Anywhere-IPv4 (0.0.0.0/0) (DEPLOYMENT.md 12.3) and that the EC2_HOST variable is right."
+            exit 1
+          fi
           # On the server this key is locked to one command: scripts/deploy.sh
           # (authorized_keys "restrict,command=..."; DEPLOYMENT.md 12.2). Its output
           # streams into this log, and its exit code fails or passes this step.
-          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 "$EC2_USER@$EC2_HOST"
+          # Exit code 255 is ssh itself failing (e.g. key rejected), not deploy.sh.
+          ssh -i ~/.ssh/deploy_key -o ConnectTimeout=20 -o ServerAliveInterval=30 "$EC2_USER@$EC2_HOST" || {
+            code=$?
+            if [ "$code" -eq 255 ]; then
+              echo "::error::SSH login to $EC2_USER@$EC2_HOST failed. Re-paste the whole private key into the EC2_SSH_KEY secret, including the BEGIN/END lines (DEPLOYMENT.md 12.2 to 12.4)."
+            fi
+            exit "$code"
+          }
