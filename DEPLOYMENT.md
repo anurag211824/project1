@@ -90,7 +90,7 @@ icacls tomato-key.pem /grant:r "$($env:USERNAME):(R)"
 ssh -i tomato-key.pem ubuntu@<EIP>
 ```
 
-Type `yes` at the fingerprint question. You're now on the server (`ubuntu@ip-…:~$`). All commands in sections 4–9 run **on the server** unless marked *(local)*.
+At the fingerprint question (`Are you sure you want to continue connecting (yes/no/[fingerprint])?`), type the whole word `yes` **at that prompt** and press Enter. Connecting later through the domain name instead of the IP asks once more; it's the same server, so answer `yes` again. You're now on the server (`ubuntu@ip-…:~$`). All commands in sections 4–9 run **on the server** unless marked *(local)*.
 
 ---
 
@@ -267,14 +267,18 @@ docker compose exec -e SEED_PASSWORD='<demo password>' -e SEED_CUSTOMER_ROLE=cus
   mongo mongosh --quiet Zomato_Clone /tmp/seed.js
 ```
 
-That creates the 10 restaurants plus customer, rider and seller demo accounts with **your** password, and no admin. To make yourself admin, sign up in the app first, then:
+That creates 60 restaurants in 11 cities (Patna, Delhi, Mumbai, Bengaluru, Chennai, Hyderabad, Kolkata, Pune, Lucknow, Jaipur, Ahmedabad; list in [LOCAL_SETUP.md](LOCAL_SETUP.md), section 8) plus customer, rider and seller demo accounts with **your** password, and no admin. Re-running it updates the same records, so it's safe to run again after pulling a newer `seed.js`. To make yourself admin, sign up in the app first, then:
 
 ```bash
 docker compose exec mongo mongosh --quiet Zomato_Clone \
   --eval 'db.users.updateOne({email:"you@example.com"},{$set:{role:"admin"}})'
 ```
 
-Log out and back in to get the new role. Restaurants are placed around Phulwari, Patna; to put them near you, add `-e SEED_LAT=<lat> -e SEED_LNG=<lng>` to the seed command.
+- It should print `matchedCount: 1`. **`matchedCount: 0` means no account has that email yet**: sign up on the site first (email/password or Google), then run it again.
+- **Log out and back in** to get the new role (it's stored in the login token). Admins get an **Admin** link in the top bar, or **Account → Admin dashboard** on a phone.
+- List the admins: `docker compose exec mongo mongosh --quiet Zomato_Clone --eval 'db.users.find({role:"admin"},{email:1,_id:0})'`
+
+Customers only see restaurants within 5 km. The 10 home restaurants are around Phulwari, Patna; to move those near you, add `-e SEED_LAT=<lat> -e SEED_LNG=<lng>` to the seed command. To seed only some cities, add e.g. `-e SEED_CITIES=delhi,mumbai` (`none` skips the other cities).
 
 ---
 
@@ -383,9 +387,11 @@ The deploy job **stays switched off** until you set the `EC2_HOST` variable (12.
 - The workflow files are on GitHub *(local)*: `git add -A`, `git commit -m "Add CI/CD"`, `git push`.
 - The server has `scripts/deploy.sh` (server): `cd ~/tomato && git pull`.
 
-### 12.2 Create a deploy key that can only deploy (server)
+### 12.2 Create a deploy key that can only deploy
 
-GitHub Actions needs an SSH key to reach the server. Don't give it your personal `tomato-key.pem`, which can do anything. Create a separate key that's **only allowed to run `deploy.sh`**:
+GitHub Actions needs an SSH key to reach the server. Don't give it your personal `tomato-key.pem`, which can do anything. Create a separate key that's **only allowed to run `deploy.sh`**.
+
+**On the server:**
 
 ```bash
 # 1. New key pair, without a passphrase (GitHub has to use it unattended)
@@ -396,30 +402,41 @@ ssh-keygen -t ed25519 -f ~/gh_deploy -N "" -C "github-actions-deploy"
 #    command=... = whatever the client asks for, only this runs
 echo "restrict,command=\"bash /home/ubuntu/tomato/scripts/deploy.sh\" $(cat ~/gh_deploy.pub)" >> ~/.ssh/authorized_keys
 
-# 3. Test it: this should run a full deploy and end with "==> Deploy finished"
+# 3. Test it. This runs a real deploy (1-5 min) and should end with "==> Deploy finished"
 ssh -i ~/gh_deploy -o StrictHostKeyChecking=accept-new ubuntu@localhost
-
-# 4. Show the PRIVATE key, then copy ALL of it, from -----BEGIN to -----END----- (for 12.4)
-cat ~/gh_deploy
 ```
 
-> **Copying from a terminal can silently drop a character** (often the final `=`), and the deploy then fails with `error in libcrypto`. The safest copy is as **one base64 line**, which the workflow also accepts. Run it from your PC (PowerShell, in the folder with `tomato-key.pem`), paste into the secret straight away, then delete the copy:
->
-> ```powershell
-> scp -i tomato-key.pem ubuntu@<ELASTIC_IP>:~/gh_deploy .
-> [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\gh_deploy")) | Set-Clipboard
-> Remove-Item .\gh_deploy
-> ```
->
-> The clipboard then holds a single line of 548 characters. Never paste the key anywhere except the GitHub secret.
+`ssh-keygen` prints a `SHA256:...` **fingerprint**. That's only the key's ID; you don't copy it anywhere.
 
-After you've saved it in GitHub (12.4), delete both files from the server; only GitHub needs the private key:
+**4. Copy the private key** *(local, PowerShell, in the folder with `tomato-key.pem`)*. Copy it as **one base64 line**, straight from the file:
+
+```powershell
+scp -i tomato-key.pem ubuntu@<EIP>:~/gh_deploy .
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\gh_deploy")) | Set-Clipboard
+Remove-Item .\gh_deploy
+(Get-Clipboard).Length            # must print 548
+```
+
+Then **paste it into the GitHub secret right away** (12.4): copying anything else first replaces it on the clipboard.
+
+> **Why not copy the key text from the terminal?** Selecting it by hand can silently drop a character (often the final `=`), and the deploy then fails with `error in libcrypto`. The workflow does also accept the plain text (all of `cat ~/gh_deploy`, from the `BEGIN` line to the `END` line, with the line before `END` ending in `==`), but the base64 line can't be damaged that way.
+
+**5. Keep `~/gh_deploy` on the server until the first deploy is green** (12.6); you may need to copy it again. Then delete it, since only GitHub needs the private key:
 
 ```bash
 rm ~/gh_deploy ~/gh_deploy.pub
 ```
 
-> If this key ever leaks, the worst anyone can do with it is redeploy your current `main`.
+> **Never paste the private key anywhere except the GitHub secret**: not in a chat, an issue, a commit or a document. If it ever was, replace it (below). The key can only run `deploy.sh`, so a leak can't give anyone a shell, but with port 22 open to everyone (12.3) they could keep re-triggering deploys.
+
+**Replacing the key** (it leaked, you lost the file before the first green deploy, or you just want a fresh one). On the server:
+
+```bash
+sed -i '/github-actions-deploy/d' ~/.ssh/authorized_keys     # remove the old key's line
+rm -f ~/gh_deploy ~/gh_deploy.pub
+```
+
+Then repeat steps 1–4 and update the `EC2_SSH_KEY` secret (12.4). The old key stops working at once.
 
 ### 12.3 Let GitHub's runners reach port 22
 
@@ -439,9 +456,11 @@ GitHub → your repo → **Settings → Secrets and variables → Actions**:
 
 | Tab | Name | Value |
 |---|---|---|
-| **Secrets** → *New repository secret* | `EC2_SSH_KEY` | The private key from 12.2 step 4: either all of it including the `BEGIN`/`END` lines, or the one base64 line from the note under 12.2 |
-| **Variables** → *New repository variable* | `EC2_HOST` | Your Elastic IP, or the API domain. **Setting this switches the deploy job on** |
+| **Secrets** → the green *New repository secret* button (not *Manage environment secrets*) | `EC2_SSH_KEY` | The base64 line from 12.2 step 4 (or the full key text) |
+| **Variables** → *New repository variable* | `EC2_HOST` | Your API domain (e.g. `api.yourdomain.com`) or Elastic IP: **no** `https://`, no trailing `/`, no port. **Setting this switches the deploy job on** |
 | Variables (optional) | `EC2_USER` | Only if not `ubuntu` |
+
+Names must match exactly (`EC2_SSH_KEY`, `EC2_HOST`). To change a secret later, click ✏️ next to it, paste the new value and click **Update secret**. GitHub never shows a saved secret again, so it's normal that the box is empty.
 
 **Optional:** for a manual approval before each deploy, go to **Settings → Environments → production → Required reviewers** and add yourself. The `production` environment appears there after the first run.
 
@@ -458,15 +477,26 @@ From then on, changes reach `main` only through pull requests with all checks pa
 1. GitHub → **Actions** tab → **CI/CD** → **Run workflow** → branch `main` → **Run workflow**.
 2. Open the run:
    - The 8 **Check** jobs go green.
-   - **Deploy backend to EC2** streams the server's output: `==> Fetching latest code` … `==> Health check` … `OK: https://…/health` … `==> Deploy finished`.
+   - **Deploy backend to EC2 → Deploy over SSH** first prints `Using key SHA256:…`, then streams the server's output: `==> Fetching latest code` … `==> Health check` … `OK: https://…/health` … `==> Deploy finished`.
 3. Open your Vercel site and test it (section 11).
+4. Delete the key files on the server (12.2 step 5).
+
+How to read a run on the **Actions** tab:
+
+| You see | Meaning |
+|---|---|
+| **Deploy over SSH** ✅ and the log ends with `==> Deploy finished` | Deployed |
+| **Deploy over SSH** ⊘ (0 s), while the job itself is green | **Skipped, nothing deployed.** The push didn't change backend files, so this is correct (12.7). To deploy anyway, use **Run workflow** |
+| ❌ | Open **Deploy over SSH**. The red `Error:` line says what's wrong and which section fixes it; also see section 14 |
+
+> **Re-run vs Run workflow.** *Re-run jobs* repeats a run with **the workflow file from that run's commit** (it does pick up changed secrets). After you change `ci-cd.yml`, or to deploy the latest `main`, start a fresh run with **Actions → CI/CD → Run workflow**.
 
 ### 12.7 Day to day
 
 | You do | What happens |
 |---|---|
 | Push a branch / open a pull request | CI runs; Vercel comments a **preview URL**. Nothing reaches production |
-| Merge to `main`, **frontend or docs only** | CI → Vercel deploys. The deploy job runs but skips EC2 (the log says so) |
+| Merge to `main`, **frontend, docs or `.github/` only** | CI → Vercel deploys. The deploy job is green but **Deploy over SSH** is skipped ⊘ (the log says *Skipping EC2*) |
 | Merge to `main`, **backend changed** (`backend/`, `nginx/`, `scripts/`, `docker-compose*`) | CI → **EC2 deploy** (1–5 min, only changed images are rebuilt) and Vercel, in parallel |
 | Change an `.env` on the server | Not in git, so no deploy happens: `ssh` in, edit, `docker compose up -d` |
 | Change a Vercel environment variable | Vercel → Deployments → **Redeploy** |
@@ -528,16 +558,21 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 | Right after a server reboot, `restaurant` / `rider` / `utils` show *Restarting* | Normal for about 30 s. On boot Docker starts every container at once (the `depends_on` order only applies to `docker compose up`), so they retry until RabbitMQ is ready. `docker compose ps` settles to *Up*; if it doesn't after a minute, check `docker compose logs rabbitmq` |
 | Build gets *Killed* / takes forever | Out of memory. Check `free -h` shows swap (section 4), or use a t3.medium |
 | `ssh: connect … timed out` | Your home IP changed. Edit the security group's SSH rule → *My IP* (or *Anywhere* with CI/CD, section 12.3) |
-| CI/CD: **Deploy backend to EC2** is skipped | `EC2_HOST` variable not set (12.4), the push wasn't to `main`, or only frontend/docs changed (the log says *Skipping EC2*) |
-| CI/CD: `ssh: connect to host … port 22: Connection timed out` | The security group still allows SSH only from your IP (12.3) |
+| CI/CD: **Deploy backend to EC2** is skipped (grey) | `EC2_HOST` variable not set or misspelled (12.4, it's under **Variables**, not Secrets), or the push wasn't to `main` |
+| CI/CD: run is green but nothing changed on the server | **Deploy over SSH** was skipped ⊘ because no backend files changed (12.6). Use **Run workflow** to deploy anyway |
+| CI/CD: `The EC2_SSH_KEY secret is missing or empty` | The secret doesn't exist under **Actions → Repository secrets** with exactly that name. Saving it under *Environment secrets*, *Codespaces* or *Dependabot* doesn't count |
+| CI/CD: `Can't reach <host> on port 22` (or `Connection timed out`) | The security group still allows SSH only from your IP (12.3), or `EC2_HOST` is wrong |
 | CI/CD: `isn't a valid private key` / `error in libcrypto` | Characters were lost when copying the key. The log lists what the secret contains; re-save it as one base64 line (note under 12.2) |
-| CI/CD: `Permission denied (publickey)` | The key is valid but the server doesn't accept it: the `authorized_keys` line from 12.2 is missing, or the secret holds an older key. Compare the `Using key SHA256:...` line in the log with `ssh-keygen -lf ~/gh_deploy.pub` on the server |
+| CI/CD: `SSH login … failed` / `Permission denied (publickey)` | The key is valid but the server doesn't accept it: the `authorized_keys` line from 12.2 is missing, or the secret and the server hold different keys (e.g. you replaced one but not the other). Compare `Using key SHA256:…` in the log with `ssh-keygen -lf ~/gh_deploy.pub` on the server |
+| CI/CD: you fixed the workflow, but a **re-run** fails exactly as before | *Re-run* uses the workflow file from the old commit. Start a fresh run with **Run workflow** (12.6) |
+| `scp: …/gh_deploy: No such file or directory` | The key file was already deleted on the server. Make a new one (12.2, *Replacing the key*) |
+| PowerShell: `yes : The term 'yes' is not recognized` | `yes` was typed after the ssh/scp prompt had already ended. Run the command again and type `yes` at the prompt, or add `-o StrictHostKeyChecking=accept-new` to it |
 | CI/CD: `$'\r': command not found` in the deploy log | `deploy.sh` was committed with Windows line endings. With [.gitattributes](.gitattributes) in place, run `git add --renormalize .`, commit and push |
 | CI/CD: `could not read Username` during `git fetch` on the server | The repo is private. Give the server read access (a GitHub *deploy key* on the server's clone) |
 | CI/CD: `!! Health check failed` | The new code doesn't start. The log shows `docker compose ps` and recent nginx/gateway logs. Fix it, or roll back (12.8) |
 | CI: `npm ci` fails with *lock file out of sync* | Someone changed `package.json` without updating the lock file. Run `npm install` in that folder and commit `package-lock.json` |
 | Google: `origin_mismatch` | Add the exact Vercel URL to *Authorized JavaScript origins* (section 10.2) and wait a few minutes |
-| No restaurants | Location blocked, or you're more than 5 km from the seeded restaurants. Re-seed with `SEED_LAT`/`SEED_LNG` (section 8) |
+| No restaurants | Location blocked, or you're more than 5 km from every seeded city. Fake the location in Chrome DevTools → Sensors ([LOCAL_SETUP.md](LOCAL_SETUP.md), section 8), or re-seed with `SEED_LAT`/`SEED_LNG` (section 8) |
 | WebSocket fails (no live updates) | DevTools → WS tab. The URL must be `wss://api…`. Check `docker compose logs realtime gateway1 gateway2` |
 | Page refresh on Vercel gives 404 | `frontend/vercel.json` is missing from the deploy, or Root Directory isn't `frontend` |
 
@@ -546,7 +581,7 @@ The containers have `restart: unless-stopped`, so they come back by themselves a
 ## 15. Security checklist
 
 - [ ] Security group allows only **22, 80, 443**. Port 22 is your IP only, or anywhere if CI/CD deploys over SSH (key-only logins, section 12.3). MongoDB, RabbitMQ, the services and the gateways aren't published.
-- [ ] The CI/CD deploy key is locked with `restrict,command=` to `deploy.sh`, and its private key exists only in the GitHub secret (section 12.2).
+- [ ] The CI/CD deploy key is locked with `restrict,command=` to `deploy.sh`, its private key exists only in the GitHub secret, and it was never pasted anywhere else (or it has been replaced since, section 12.2).
 - [ ] `main` is protected: pull requests plus passing checks (section 12.5).
 - [ ] Strong `RABBITMQ_PASS` and seed password; no `tomato123` admin in production.
 - [ ] `.env` files on the server are `chmod 600`. They're never committed (see [GITHUB_GUIDE.md](GITHUB_GUIDE.md)).

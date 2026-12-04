@@ -2,6 +2,8 @@
 
 A food-delivery app built as **6 Node.js/TypeScript microservices** behind an **API gateway**, with a **React (Vite) frontend**. The services talk through **MongoDB**, **RabbitMQ** and **Socket.IO**. In Docker, **nginx** load-balances two gateway instances and is the single entry point for the **API only**. The frontend isn't in Docker: locally it runs on the Vite dev server, and in production it's hosted on **Vercel**.
 
+> **Names:** the app's user-facing brand is **Savorly** (logo, page titles, payment screen). Internal names deliberately still say *tomato*: the folder, Docker containers and volumes, the `Zomato_Clone` database and the `@tomato.test` demo accounts. Renaming those would break existing data and deployments.
+
 Two ways to run it locally, plus production:
 
 | | **A. Local dev** (section 6) | **B. Docker backend** (section 7) | **Production** ([DEPLOYMENT.md](DEPLOYMENT.md)) |
@@ -62,7 +64,7 @@ tomato-code/
 │   └── Dockerfile               old (built the frontend into nginx); no longer used
 ├── .github/workflows/ci-cd.yml  CI (type-check + build) and CD (auto-deploy backend to EC2)
 ├── scripts/
-│   ├── seed.js                  demo data (10 restaurants, test accounts)
+│   ├── seed.js                  demo data (60 restaurants in 11 cities, test accounts)
 │   └── deploy.sh                runs on EC2: pull, rebuild, health check (used by CI/CD)
 ├── docker-compose.yml           backend stack: option B locally, and production on EC2
 ├── start-all.ps1 / stop-all.ps1 start/stop everything for local dev (option A)
@@ -475,7 +477,7 @@ All 11 containers should be `running`, and `mongo` / `rabbitmq` should show `(he
 
 ### 7.3 Seed the database (first run, or after `down -v`)
 
-The Docker MongoDB starts empty. Load the demo data (10 restaurants and the test accounts from section 8):
+The Docker MongoDB starts empty. Load the demo data (60 restaurants in 11 cities and the test accounts from section 8):
 
 ```powershell
 docker compose cp scripts/seed.js mongo:/tmp/seed.js
@@ -559,7 +561,7 @@ Google's authorized origins don't change, since the app is still on `http://loca
 5. **Location: mobile browsers block GPS on `http://` IP addresses.** Without it, the home page shows no restaurants.
    - **Android (Chrome):** open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, enter `http://192.168.0.107:5173` (with the port), set it to **Enabled**, tap **Relaunch**, then allow location.
    - **iPhone (Safari):** there's no such setting; use the deployed HTTPS site.
-6. Restaurants appear only within **5 km of the phone's location**. If you're elsewhere, re-seed near you (section 7.3, `SEED_LAT` / `SEED_LNG`).
+6. Restaurants appear only within **5 km of the phone's location**. The seed covers 11 cities (section 8); if you're elsewhere, re-seed near you (section 7.3, `SEED_LAT` / `SEED_LNG`).
 
 **If the page doesn't load on the phone:**
 - Check the PC and phone are on the same Wi-Fi; guest networks often block devices from seeing each other.
@@ -575,7 +577,9 @@ Google's authorized origins don't change, since the app is still on `http://loca
 |---|---|---|
 | `customer@tomato.test` | **admin** | Uses the customer app **and** the Admin dashboard |
 | `rider@tomato.test` | rider | Verified and online |
-| `seller1@tomato.test` … `seller10@tomato.test` | seller | One per restaurant below |
+| `seller1@tomato.test` … `seller10@tomato.test` | seller | One per home restaurant below |
+| `seller.<city>1@tomato.test` … `seller.<city>5@tomato.test` | seller | One per restaurant in the other cities, e.g. `seller.delhi1@tomato.test` |
+| `rider.<city>@tomato.test` | rider | One per other city, verified and online next to that city's first restaurant, e.g. `rider.mumbai@tomato.test` |
 
 | # | Restaurant | Cuisine | Items |
 |---|---|---|---|
@@ -590,15 +594,31 @@ Google's authorized origins don't change, since the app is still on `http://loca
 | 9 | Sugar Rush | Desserts | 7 |
 | 10 | Green Bowl Café | Healthy, Coffee | 6 |
 
-All restaurants are verified, open, and within ~2 km of **Phulwari, Patna (25.5701, 85.0918)**.
+These 10 **home restaurants** are within ~2 km of **Phulwari, Patna (25.5701, 85.0918)**.
 
-**Customers only see restaurants within 5 km of their browser location.** If you test from somewhere else, re-seed with your coordinates.
+**Other cities:** 5 restaurants each, within ~2 km of a well-known neighbourhood. The restaurant names are invented (no real businesses); the areas and dishes are real.
+
+| City (`SEED_CITIES` key) | Centre | Latitude, longitude | Restaurants |
+|---|---|---|---|
+| Delhi (`delhi`) | Connaught Place | 28.6315, 77.2167 | Dilli Darbar Kitchen, Chandni Chowk Chaat House, Old Delhi Kebab Co., Janpath Momo Point, CP Café & Bakes |
+| Mumbai (`mumbai`) | Bandra West | 19.0607, 72.8362 | Bandra Vada Pav Co., Carter Road Burger Shack, Hill Road Pizzeria, Konkan Coast Kitchen, Bandstand Sushi Bar |
+| Bengaluru (`bengaluru`) | Koramangala | 12.9352, 77.6245 | Benne Dosa Corner, Koramangala Brew Café, Forum Burger Co., Nandi Biryani House, Sugar & Spice Patisserie |
+| Chennai (`chennai`) | T. Nagar | 13.0418, 80.2341 | Mylapore Tiffin Centre, Chettinad Spice Kitchen, Marina Wok & Momos, Pondy Bazaar Pizza, T. Nagar Sweets & Creams |
+| Hyderabad (`hyderabad`) | Banjara Hills | 17.4138, 78.4400 | Nizami Biryani Mahal, Charminar Kebab Corner, Hitech City Burger Hub, Golconda Dosa Café, Jubilee Hills Green Kitchen |
+| Kolkata (`kolkata`) | Park Street | 22.5530, 88.3520 | Park Street Biryani Co., Tangra Wok House, Esplanade Street Bites, Camac Street Patisserie, Salt Lake Pizza Co. |
+| Pune (`pune`) | Koregaon Park | 18.5300, 73.8950 | Peth Misal & Snacks, Koregaon Grill House, Lane 7 Bakehouse, FC Road Burger Co., Zen Garden Sushi |
+| Lucknow (`lucknow`) | Lalbagh | 26.8400, 80.9440 | Awadh Biryani Darbar, Nawabi Rasoi, Hazratganj Chaat Bhandar, Ganj Café & Desserts, Gomti Dragon House |
+| Jaipur (`jaipur`) | C-Scheme | 26.9124, 75.7873 | Rajputana Thali House, Pink City Chaat Corner, Amer Biryani & Kebabs, MI Road Pizza Co., Jaipur Scoops & Cakes |
+| Ahmedabad (`ahmedabad`) | Navrangpura | 23.0367, 72.5600 | Gujarati Rasoi, Manek Chowk Street Eats, Law Garden Pizzeria, CG Road Burger Co., Sabarmati Green Café |
+
+**Customers only see restaurants within 5 km of their browser location.** To see a city without being there, fake your location in Chrome: DevTools (F12) → **⋮ → More tools → Sensors** → **Location** → *Other…* → enter the latitude and longitude from the table → reload. If you're somewhere else entirely, re-seed the home restaurants at your coordinates (`SEED_LAT` / `SEED_LNG`).
 
 **Options** (pass with `docker exec -e NAME=value …`, or `docker compose exec -e NAME=value …`):
 
 | Variable | Effect |
 |---|---|
-| `SEED_LAT` / `SEED_LNG` | Centre point for all restaurants and the rider |
+| `SEED_LAT` / `SEED_LNG` | Centre point for the 10 home restaurants and `rider@tomato.test` (the other cities don't move) |
+| `SEED_CITIES` | Which other cities to seed: `all` (default), `none`, or a list such as `delhi,mumbai` |
 | `SEED_PASSWORD` | Password for the `@tomato.test` accounts |
 | `SEED_CUSTOMER_ROLE` | `admin` (default) or `customer` |
 | `SEED_CUSTOMER_EMAIL` / `SEED_RIDER_EMAIL` | Turn an existing account into the seeded admin or rider (passwords are only set for `@tomato.test` emails) |
@@ -609,8 +629,9 @@ All restaurants are verified, open, and within ~2 km of **Phulwari, Patna (25.57
 
 ### Signing in
 
-At `/login`:
-- **Log in / Sign up with email and password.** Sign up asks for name, email, a 10-digit mobile number, a password (6+ characters) and a role: **Customer**, **Restaurant** (seller) or **Rider**.
+- **Opening the app** (`/`) as a guest shows the public **landing page**: cuisines, featured dishes and offers, with **Log in** / **Sign up** in the top bar. Signed-in customers get the restaurant feed at `/` instead.
+- **Pages that need an account** (cart, checkout, orders, addresses, account) send guests to `/login`, and back to the page they wanted after logging in.
+- **`/login`**: log in, or **sign up with email and password**. Sign-up asks for name, email, a 10-digit mobile number, a password (6+ characters) and a role: **Customer**, **Restaurant** (seller) or **Rider**. Links can open it directly: `/login?mode=signup`, or `/login?mode=signup&role=rider` (or `seller`) with that role preselected.
 - **Continue with Google.** New Google users pick their role on `/select-role`.
 
 Your role is stored **inside the login token**. After a role changes in the database, **log out and back in**.
@@ -622,7 +643,7 @@ Your role is stored **inside the login token**. After a role changes in the data
 | customer | Browse nearby restaurants, cart, address, checkout, live order tracking |
 | seller | Their restaurant dashboard: menu, open/closed, incoming orders |
 | rider | Rider dashboard: go online, accept orders, deliver |
-| admin | The full customer app **plus** an **Admin** button → `/admin` (verify restaurants and riders) |
+| admin | The full customer app **plus** `/admin` (verify restaurants and riders): an **Admin** link in the top bar, or **Account → Admin dashboard** on a phone |
 
 **Admin can't be chosen in the UI.** Either use the seeded `customer@tomato.test`, or promote an account:
 
@@ -684,4 +705,6 @@ Restaurants and riders are matched by distance, so test all roles from the same 
 - **The Google Client ID is hardcoded** in [frontend/src/main.tsx](frontend/src/main.tsx). A `VITE_GOOGLE_CLIENT_ID` env var would be cleaner.
 - **The services still verify the JWT themselves** even though the gateway forwards `x-user-id`. That's fine as defence in depth. Trusting the gateway headers alone is only safe when services are unreachable except through the gateway, as in Docker.
 - **Every service allows any origin** (`app.use(cors())`). The gateway already restricts its own responses to `FRONTEND_URL`. For production, the services could be locked down the same way, to the Vercel domain.
+- **Guests can't see live restaurants or menus yet.** `GET /api/restaurant/all`, `GET /api/restaurant/:id` and `GET /api/item/all/:id` still require login (`isAuth` in `backend/services/restaurant/src/routes/restaraunt.ts` and `menuitem.ts`), so guests get a preview with a login prompt. Those handlers don't use the logged-in user, so removing `isAuth` from just those three routes would make browsing public; the frontend already handles both cases.
+- **The rider's name is stored as their photo URL.** [rider.ts:199](backend/services/rider/src/controllers/rider.ts#L199) sets `riderName: rider.picture`. The frontend shows a URL there as a photo, so nothing looks broken, but the order never gets the rider's real name.
 - **`nginx/Dockerfile` is no longer used.** It built the frontend into the nginx image before the frontend moved to Vercel. It can be deleted.

@@ -98,7 +98,17 @@ git push -u origin feature/order-history
 
 Open a **Pull Request** on GitHub. CI runs on it, and Vercel comments a preview URL. When both look right, merge it into `main`, which deploys everything that changed.
 
-You can always see what ran, and its logs, on the repo's **Actions** tab. **Actions → CI/CD → Run workflow** redeploys `main` by hand.
+You can always see what ran, and its logs, on the repo's **Actions** tab:
+
+| You see in the run | Meaning |
+|---|---|
+| 8 **Check** jobs ✅ | The code type-checks and the frontend builds |
+| **Deploy backend to EC2 → Deploy over SSH** ✅, log ends with `==> Deploy finished` | The backend is live on EC2 |
+| **Deploy over SSH** ⊘ (0 s) but the job is green | Skipped on purpose: no backend files changed. Vercel still deploys the frontend |
+| ❌ | Open the failed step. The red `Error:` line says what's wrong; fixes are in [DEPLOYMENT.md](DEPLOYMENT.md), section 14 |
+
+- **Run workflow** (Actions → CI/CD) deploys the latest `main` by hand, even when nothing in the backend changed.
+- **Re-run jobs** repeats an old run with that commit's workflow file. After changing `ci-cd.yml`, use **Run workflow** instead.
 
 > **A frontend change that needs a backend change:** the EC2 deploy takes a few minutes longer than Vercel's. Merge the **backend** change first, in its own pull request, then the frontend. Otherwise the live site briefly calls an API that doesn't exist yet.
 
@@ -133,6 +143,7 @@ Deleting the file in a new commit is **not enough**; it stays in git history, an
    - Cloudinary → Settings → API Keys
    - Razorpay → API Keys → regenerate
    - `JWT_SEC` / `INTERNAL_SERVICE_KEY` → generate new values
+   - the CI/CD deploy key (`EC2_SSH_KEY`) → [DEPLOYMENT.md](DEPLOYMENT.md), section 12.2, *Replacing the key*. The same applies if you ever pasted it into a chat, an issue or a document
 2. **Put the new values everywhere they're used:**
    - your local `.env` files
    - the `.env` files on the **EC2 server**, then `docker compose up -d` there

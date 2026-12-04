@@ -1,12 +1,14 @@
-# Project1
+# Savorly (Project1)
 
 A food-delivery platform built as **microservices**: customers order from nearby restaurants, sellers manage menus and orders, riders deliver, and admins verify restaurants and riders. Everything updates live.
+
+**Savorly** is the app's brand. Internal names (folders, containers, the `Zomato_Clone` database, `@tomato.test` demo accounts) still say *tomato* on purpose.
 
 ## Tech stack
 
 | Layer | Tech |
 |---|---|
-| Frontend | React 19, Vite, TypeScript, Tailwind CSS, React Router, Leaflet maps, Socket.IO client |
+| Frontend | React 19, Vite, TypeScript, Tailwind CSS, Motion (animations), React Router, Leaflet maps, Socket.IO client |
 | API gateway | Node.js, Express, `http-proxy-middleware` (HTTP + WebSocket routing, JWT tagging, internal-route blocking) |
 | Microservices | 6 × Node.js / Express / TypeScript: auth, restaurant, utils, realtime, rider, admin |
 | Data & messaging | MongoDB (geospatial `2dsphere` queries), RabbitMQ (payment and order-ready events) |
@@ -36,6 +38,8 @@ Browser ──► Vercel (React app)
 
 ## Features
 
+- Public landing page for guests; login is only required for things that need an account (cart, checkout, orders)
+- Mobile-first design with a bottom navigation bar on phones
 - Email/password sign-up (with role selection) and Google sign-in, using JWT auth
 - Roles: customer, seller, rider, admin
 - Nearby restaurants by geolocation (MongoDB `$geoNear`), search, menus, cart, saved addresses
@@ -71,7 +75,7 @@ backend/gateway/        API gateway
 backend/services/       auth, restaurant, utils, realtime, rider, admin
 frontend/               React app
 nginx/                  nginx.conf (HTTP, local) + nginx.prod.conf.template (HTTPS, EC2)
-scripts/seed.js         demo data: 10 restaurants + test accounts
+scripts/seed.js         demo data: 60 restaurants in 11 Indian cities + test accounts
 docker-compose.yml      backend stack (local Docker and EC2; NGINX_CONF picks HTTP or HTTPS)
 .github/workflows/      CI/CD pipeline (scripts/deploy.sh runs on the server)
 ```
